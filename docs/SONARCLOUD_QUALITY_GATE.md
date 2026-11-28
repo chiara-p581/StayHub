@@ -1,5 +1,11 @@
 # Análisis estático con SonarCloud y Quality Gate (Eje B)
 
+## Evidencia de la última corrida completa
+
+Corte documental 28/11/2026. El job de SonarCloud de [StayHub CI #151](https://github.com/chiara-p581/StayHub/actions/runs/43878784436), para `development @ 3798e77864871dc0995883732db0ecd1da383a7d`, registró **QUALITY GATE STATUS: PASSED** el 16/11/2026. La evidencia descargable es el artefacto [backend-evidence #151](https://github.com/chiara-p581/StayHub/actions/runs/43878784436/artifacts/14230674038).
+
+La captura actual [sonarcloud-quality-gate-3798e778.png](qa/sonarcloud-quality-gate-3798e778.png) muestra el branch `development`, SHA `3798e778`, **Passed**, 62,15% de cobertura en New Code, 0,51% de duplicación, 18 new issues y 0 accepted issues. La captura previa `docs/img/sonarcloud-quality-gate-development.png` sigue siendo una imagen histórica del 02/11/2026; no se usa como evidencia de la corrida #151.
+
 Evidencia para el Eje B de los Criterios de Testing (Clase 15, sección 5): Quality Gate aprobado, 0 bugs Blocker/Critical, 0 vulnerabilidades, duplicación ≤ 3%, ratings A en confiabilidad y seguridad, 100% de security hotspots revisados.
 
 ## Estado

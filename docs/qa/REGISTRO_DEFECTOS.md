@@ -1,8 +1,8 @@
 # Registro de defectos — KAN-71
 
-Fecha de corte: **10 de noviembre de 2026**
+Fecha de corte documental: **28 de noviembre de 2026**
 
-Ejecución de referencia: [StayHub CI #117](https://github.com/chiara-p581/StayHub/actions/runs/42846275834)
+Última corrida completa verde: [StayHub CI #151](https://github.com/chiara-p581/StayHub/actions/runs/43878784436), `development @ 3798e77864871dc0995883732db0ecd1da383a7d`
 
 Responsable QA del corte: **Chiara Prevosti**
 
@@ -18,11 +18,13 @@ Responsable QA del corte: **Chiara Prevosti**
 
 | ID | Defecto o brecha | Sev. / prioridad | Reproducción y resultado actual | Resultado esperado | Evidencia / workaround | Estado |
 | --- | --- | --- | --- | --- | --- | --- |
-| [KAN-83](https://agostinabernard.atlassian.net/browse/KAN-83) | Falta una suite dedicada de repositorios/MDB contra PostgreSQL y Artemis reales. | Media / Media | La CI prueba la aplicación desplegada contra ambos servicios, pero no ofrece un harness aislado por repositorio y consumidor. | Poder ejecutar casos específicos de persistencia y mensajería con infraestructura real y datos controlados. | `Integración Docker` cubre el flujo completo mientras se implementa la suite dedicada. | Abierto |
-| [KAN-91](https://agostinabernard.atlassian.net/browse/KAN-91) | No está automatizada la caída y recuperación del broker durante un flujo activo. | Alta / Media | Detener/reiniciar Artemis a mitad de una publicación no forma parte de la CI actual. | Probar reentrega, recuperación y ausencia de pérdida tras reinicio. | DLQ, reintentos y reproceso ya existen por KAN-93; antes de una demo se valida salud del broker y DLQ vacía. | Abierto |
-| [KAN-92](https://agostinabernard.atlassian.net/browse/KAN-92) | La idempotencia no está demostrada para todos los consumidores JMS. | Alta / Media | Reenviar el mismo mensaje a cada consumidor no está cubierto por una matriz completa. | Un duplicado no debe repetir el efecto de negocio. | Idempotencia HTTP, protección de replay OTA e idempotencia de email reducen el riesgo; se monitorean `JMSCorrelationID` y claves de negocio. | Abierto |
+| [KAN-83](https://agostinabernard.atlassian.net/browse/KAN-83) | Pruebas de integración con PostgreSQL y Artemis reales. | Media / Media | La corrida #151 ejecutó las pruebas de repositorios PostgreSQL y mensajería Artemis. | Casos de persistencia y mensajería con infraestructura real y datos controlados. | [CI #151: 19 pruebas de integración aprobadas](https://github.com/chiara-p581/StayHub/actions/runs/43878784436). Jira: **Finalizada** (28/11/2026). | Finalizada |
+| [KAN-91](https://agostinabernard.atlassian.net/browse/KAN-91) | Recuperación ante caída del broker JMS. | Alta / Media | El job Docker de #151 ejecuta interrupción, reinicio/reentrega y validación del flujo. | Probar recuperación y ausencia de pérdida tras reinicio. | [Integración Docker #151](https://github.com/chiara-p581/StayHub/actions/runs/43878784436). Jira: **Finalizada** (28/11/2026). | Finalizada |
+| [KAN-92](https://agostinabernard.atlassian.net/browse/KAN-92) | Idempotencia de todos los consumidores JMS. | Alta / Media | Los tests de consumidores duplicados y la integración con Artemis se ejecutaron en #151. | Un duplicado no debe repetir el efecto de negocio. | Backend Java e integración aprobados en [CI #151](https://github.com/chiara-p581/StayHub/actions/runs/43878784436). Jira: **Finalizada** (28/11/2026). | Finalizada |
 
-No hay defectos abiertos de severidad crítica. KAN-91 y KAN-92 son los riesgos técnicos más importantes porque una reentrega JMS puede ocurrir aunque el flujo nominal sea correcto.
+Al corte de este informe KAN-83, KAN-91 y KAN-92 están Finalizada en Jira. Se mantienen aquí para dejar su reproducción y evidencia histórica, no como defectos abiertos. No hay defectos abiertos de severidad crítica en la evidencia revisada.
+
+La corrida programada #155 (23/11/2026, mismo SHA) falló sólo en Responsive y accesibilidad por Playwright 1.56.1 sin soporte de Chromium para `ubuntu26.04-x64`; las demás comprobaciones del workflow finalizaron correctamente. Se registra como incompatibilidad del runner que requiere ajuste de CI, no como defecto funcional del producto.
 
 ## Defecto menor corregido en esta rama
 
