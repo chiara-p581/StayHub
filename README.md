@@ -45,12 +45,17 @@ crea el esquema, usuarios locales y el catálogo mínimo de demostración.
 ### Integración continua
 
 El workflow `StayHub CI` se ejecuta en cada push y pull request hacia
-`development` o `main`, al crear un tag `v*-testing` y manualmente desde GitHub
-Actions. En paralelo valida el backend Java, el frontend y el mock SOAP, audita
+`development` o `main`, al publicar un tag `v*-testing` o `v1.0-final` y
+manualmente desde GitHub Actions. En paralelo valida el backend Java, el frontend y el mock SOAP, audita
 las dependencias y luego levanta el entorno Docker para comprobar la integración
 REST, SOAP, PostgreSQL y WildFly. Los informes, binarios y logs quedan publicados
-como artefactos durante 14 días. Cada trabajo tiene un límite explícito y la
-validación completa no puede superar los 15 minutos.
+como artefactos durante 14 días. Cada trabajo tiene un límite de 15 minutos o menos.
+
+Para G3, una vez que la CI del commit de entrega en `main` esté en verde,
+publiquen `v1.0-final` sobre ese commit. Guarden el enlace a la corrida del tag
+y su SHA. Comprueben que todos los trabajos terminaron en verde, que SonarCloud
+aprobó el Quality Gate y que la duración total mostrada por Actions fue de
+15 minutos o menos.
 
 La evidencia consolidada de QA se mantiene en:
 
