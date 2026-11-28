@@ -45,7 +45,7 @@ crea el esquema, usuarios locales y el catálogo mínimo de demostración.
 ### Integración continua
 
 El workflow `StayHub CI` se ejecuta en cada push y pull request hacia
-`development` o `main`, al crear un tag `v*-testing` y manualmente desde GitHub
+`development` o `main`, al crear un tag `v*-testing` o `v*-final`, y manualmente desde GitHub
 Actions. En paralelo valida el backend Java, el frontend y el mock SOAP, audita
 las dependencias y luego levanta el entorno Docker para comprobar la integración
 REST, SOAP, PostgreSQL y WildFly. Los informes, binarios y logs quedan publicados
@@ -58,8 +58,12 @@ La evidencia consolidada de QA se mantiene en:
 - [Registro de defectos](docs/qa/REGISTRO_DEFECTOS.md)
 - [Informe de seguridad y matriz SEC01–SEC13](docs/qa/MATRIZ_SEC.md)
 
-**Requisito:** Docker Desktop iniciado, con Docker Compose disponible. No hace
-falta instalar PostgreSQL, Maven ni WildFly en la computadora.
+**Requisito:** Docker Desktop instalado, con Docker Compose disponible. Si está
+cerrado, `start-local.cmd` intenta iniciarlo y espera a que el motor quede listo.
+No hace falta instalar PostgreSQL, Maven ni WildFly en la computadora.
+Los puertos `8443`, `9091` y `9080` deben estar libres. Si hay un WildFly manual
+corriendo en `8443`, detenlo antes de iniciar Docker para evitar que la página
+muestre otro despliegue o que Compose no pueda publicar el puerto.
 
 Desde la raíz del repositorio, en Windows PowerShell o CMD:
 
@@ -68,7 +72,16 @@ start-local.cmd
 ```
 
 El iniciador `.cmd` funciona aunque PowerShell tenga deshabilitada la ejecución
-de scripts. Como alternativa se conserva `start-local.ps1`.
+de scripts. Construye e inicia la aplicación, PostgreSQL y los mocks, carga los
+datos demo, verifica que el catálogo responda con 10 hoteles y abre la página.
+Deja abierta la consola hasta que indique que StayHub está listo. La primera vez
+descarga dependencias y construye las imágenes, así que puede tardar varios
+minutos; no cierres la consola mientras trabaja. El script aplica la migración
+`sincronizacion_procesada` de forma compatible con bases existentes y no borra
+reservas ni usuarios. Como alternativa se conserva `start-local.ps1`.
+
+En la página, el ícono de persona de la esquina superior derecha abre el login.
+Las credenciales de demostración están en la tabla de abajo.
 
 En Linux o macOS:
 
@@ -77,7 +90,8 @@ sh ./start-local.sh
 ```
 
 El primer inicio descarga y construye las imágenes, por lo que puede tardar
-varios minutos. Los siguientes inicios reutilizan la caché.
+varios minutos. Los siguientes inicios reutilizan la caché. El motor de Docker
+debe estar iniciado antes de ejecutar el script.
 
 | Recurso | Dirección |
 | --- | --- |
@@ -129,10 +143,13 @@ stop-local.cmd
 
 Para reiniciar completamente los datos de prueba:
 
-```bat
-docker compose down --volumes
-start-local.cmd
+```powershell
+.\start-local.cmd -ResetData
 ```
+
+Esta opción elimina la base local, usuarios, reservas, pagos y datos persistidos
+de mensajería. Pide escribir `BORRAR` antes de eliminar los volúmenes. No la uses
+si necesitas conservar datos cargados manualmente.
 
 ## Prueba de carga
 
