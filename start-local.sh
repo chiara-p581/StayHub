@@ -2,7 +2,10 @@
 set -eu
 
 echo "Construyendo e iniciando StayHub, PostgreSQL y los mocks..."
-docker compose up --build --detach --wait
+docker compose config --quiet
+docker compose up --build --detach --wait --wait-timeout 600 postgres ota-mock pms-mock
+docker compose run --rm db-migrate
+docker compose up --build --detach --wait --wait-timeout 600 app
 
 echo "Cargando datos mínimos de demostración..."
 docker compose exec -T app /opt/jboss/load-demo.sh
