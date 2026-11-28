@@ -2,11 +2,11 @@
 
 Fecha de corte documental: **28 de noviembre de 2026**
 
-Última versión con corrida completa verde: `development` @ `3798e77864871dc0995883732db0ecd1da383a7d` (CI #151, 16/11/2026)
+Última versión con corrida completa verde: `development` @ `fda3d2960a21948e0850c39948380c6eac1c59b0` (CI #159, 28/11/2026). El run usó `001d4e4b5a0821883bd4670219836af9ce95daa8` antes de integrar el PR #110; ambos commits tienen el mismo árbol de código.
 
-Ejecución: [StayHub CI #151](https://github.com/chiara-p581/StayHub/actions/runs/43878784436)
+Ejecución: [StayHub CI #159](https://github.com/chiara-p581/StayHub/actions/runs/46190513825)
 
-La corrida posterior [#155](https://github.com/chiara-p581/StayHub/actions/runs/45212701006) falló solamente en Responsive y accesibilidad por incompatibilidad de Playwright 1.56.1 con Chromium en Ubuntu 26.04; #151 conserva la evidencia completa aprobada.
+La corrida programada [#155](https://github.com/chiara-p581/StayHub/actions/runs/45212701006) falló solamente en Responsive y accesibilidad por incompatibilidad de Playwright 1.56.1 con Chromium en Ubuntu 26.04. El runner se corrigió y CI #159 aprobó ese job con Chromium, axe/WCAG 2.2 AA y Lighthouse. El job ZAP autenticado también aprobó en #159.
 
 ## Criterio de evaluación
 
@@ -38,19 +38,19 @@ La matriz distingue el estado comprobado de los riesgos residuales. No se consid
 
 | Control | Resultado comprobado | Evidencia |
 | --- | --- | --- |
-| OWASP ZAP autenticado | 0 FAIL; 135 PASS; 8 WARN | [artefacto #151](https://github.com/chiara-p581/StayHub/actions/runs/43878784436/artifacts/14231194114) |
-| SonarCloud | Quality Gate PASSED | [captura actual del dashboard](sonarcloud-quality-gate-3798e778.png), [job y artefacto #151](https://github.com/chiara-p581/StayHub/actions/runs/43878784436/artifacts/14230674038) |
-| OSV y npm audit | 0 vulnerabilidades reportadas | [security-evidence #151](https://github.com/chiara-p581/StayHub/actions/runs/43878784436/artifacts/14231740372) |
-| Gitleaks | Job completado correctamente | [secrets-evidence #151](https://github.com/chiara-p581/StayHub/actions/runs/43878784436/artifacts/14229954062) |
-| SAST/Pruebas | 819 JUnit, 19 integración, 26 frontend y 209 Playwright aprobadas | [Informe de ejecución](INFORME_EJECUCION_PRUEBAS.md) |
+| OWASP ZAP autenticado | Job aprobado en #159; el conteo detallado previo fue 0 FAIL, 135 PASS y 8 WARN en #151 | [artefacto #159](https://github.com/chiara-p581/StayHub/actions/runs/46190513825/artifacts/15280614985) |
+| SonarCloud | Quality Gate PASSED en development @ fda3d296 | [dashboard actual](https://sonarcloud.io/summary/new_code?id=stayhub_stayhub&branch=development), [job y artefacto #159](https://github.com/chiara-p581/StayHub/actions/runs/46190513825/artifacts/15281164957) |
+| OSV y npm audit | Jobs aprobados en #159 | [security-evidence #159](https://github.com/chiara-p581/StayHub/actions/runs/46190513825/artifacts/15281223640) |
+| Gitleaks | Job completado correctamente en #159 | [secrets-evidence #159](https://github.com/chiara-p581/StayHub/actions/runs/46190513825/artifacts/15280773711) |
+| SAST/Pruebas | Jobs de Backend, Frontend y accesibilidad aprobados en #159; conteos detallados previos se citan como #151 | [Informe de ejecución](INFORME_EJECUCION_PRUEBAS.md) |
 
 ## Estado actual de los riesgos técnicos en Jira
 
 | Jira | Riesgo | Tratamiento actual |
 | --- | --- | --- |
-| [KAN-83](https://agostinabernard.atlassian.net/browse/KAN-83) | Pruebas de integración con PostgreSQL y Artemis reales. | **Finalizada** en Jira al 28/11/2026; #151 ejecutó 19 pruebas de integración. |
-| [KAN-91](https://agostinabernard.atlassian.net/browse/KAN-91) | Recuperación ante caída del broker JMS. | **Finalizada** en Jira al 28/11/2026; #151 incluyó escenarios de interrupción/reentrega en Docker. |
-| [KAN-92](https://agostinabernard.atlassian.net/browse/KAN-92) | Idempotencia de consumidores JMS. | **Finalizada** en Jira al 28/11/2026; evidencia de consumidores duplicados en backend e integración. |
+| [KAN-83](https://agostinabernard.atlassian.net/browse/KAN-83) | Pruebas de integración con PostgreSQL y Artemis reales. | **Finalizada** en Jira al 28/11/2026; Backend Java aprobó en #159; #151 conserva el conteo de 19 pruebas. |
+| [KAN-91](https://agostinabernard.atlassian.net/browse/KAN-91) | Recuperación ante caída del broker JMS. | **Finalizada** en Jira al 28/11/2026; integración Docker/E2E aprobada en #159; los detalles de reinicio/reentrega están en #151. |
+| [KAN-92](https://agostinabernard.atlassian.net/browse/KAN-92) | Idempotencia de consumidores JMS. | **Finalizada** en Jira al 28/11/2026; Backend e integración aprobaron en #159. |
 
 Las tres brechas ya no se informan como abiertas: Jira las marca Finalizada. Se conserva su trazabilidad en [REGISTRO_DEFECTOS.md](REGISTRO_DEFECTOS.md).
 
@@ -68,10 +68,10 @@ Las tres brechas ya no se informan como abiertas: Jira las marca Finalizada. Se 
 | SEC08 | Una URL de proveedor usa HTTP, loopback o destino privado. | Se configura o intenta una llamada externa. | Se rechaza antes de iniciar la conexión. |
 | SEC09 | Una cuenta acumula fallos o un administrador no validó MFA. | Intenta iniciar sesión, continuar o usar función protegida. | Se limita el acceso; la función admin exige MFA y la recuperación no expone credenciales. |
 | SEC10 | El parámetro de retorno es externo, absoluto o ambiguo. | Finaliza el login. | Se ignora el destino no permitido y se usa una página local de la allowlist. |
-| SEC11 | Un commit introduce dependencias o posibles secretos. | Corre el pipeline de seguridad. | OSV/npm y el escaneo de secretos publican evidencia; en #151 no se reportaron vulnerabilidades de dependencias. |
+| SEC11 | Un commit introduce dependencias o posibles secretos. | Corre el pipeline de seguridad. | OSV/npm y el escaneo de secretos publican evidencia; los jobs aprobaron en #159. |
 | SEC12 | Hay clave idempotente repetida, ETag obsoleto o fallo durante transacción. | Se reintenta, modifica o persiste. | No se duplica el efecto, ETag obsoleto devuelve 412 y el límite transaccional preserva consistencia. |
 | SEC13 | Una solicitud inválida ocasiona error de aplicación. | El servidor la rechaza. | Devuelve Problem Details con correlation ID, sin traza ni secreto interno. |
 
 ## Conclusión
 
-Los trece criterios SEC poseen control implementado y evidencia trazable en `3798e77`. En ZAP #151 no hubo FAIL; quedaron 8 advertencias y 135 PASS. El Quality Gate aprobó. KAN-83, KAN-91 y KAN-92 figuran como Finalizada en Jira al corte de este informe.
+Los trece criterios SEC poseen control implementado y evidencia trazable en `fda3d296`. ZAP aprobó en #159; los conteos detallados disponibles de #151 fueron 0 FAIL, 8 advertencias y 135 PASS. El Quality Gate actual aprobó. KAN-83, KAN-91 y KAN-92 figuran como Finalizada en Jira al corte de este informe.
