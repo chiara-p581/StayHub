@@ -1,10 +1,12 @@
 # Informe de seguridad y matriz SEC — KAN-72
 
-Fecha de corte: **10 de noviembre de 2026**
+Fecha de corte documental: **28 de noviembre de 2026**
 
-Versión evaluada: `development` @ `e8faeed7e155c8a3103e6361a2b066366a56c5b3`
+Última versión con corrida completa verde: `development` @ `3798e77864871dc0995883732db0ecd1da383a7d` (CI #151, 16/11/2026)
 
-Ejecución: [StayHub CI #117](https://github.com/chiara-p581/StayHub/actions/runs/42846275834)
+Ejecución: [StayHub CI #151](https://github.com/chiara-p581/StayHub/actions/runs/43878784436)
+
+La corrida posterior [#155](https://github.com/chiara-p581/StayHub/actions/runs/45212701006) falló solamente en Responsive y accesibilidad por incompatibilidad de Playwright 1.56.1 con Chromium en Ubuntu 26.04; #151 conserva la evidencia completa aprobada.
 
 ## Criterio de evaluación
 
@@ -36,22 +38,40 @@ La matriz distingue el estado comprobado de los riesgos residuales. No se consid
 
 | Control | Resultado comprobado | Evidencia |
 | --- | --- | --- |
-| OWASP ZAP autenticado | 0 High; 6 grupos Medium/8 instancias revisadas; 0 Medium sin tratar | [Informe KAN-99](../seguridad/INFORME_ZAP_KAN_99.md) y [artefacto](https://github.com/chiara-p581/StayHub/actions/runs/42846275834/artifacts/13778027818) |
-| SonarCloud | Quality Gate PASSED; Reliability A; Security A; 0 vulnerabilidades | [SONARCLOUD_QUALITY_GATE.md](../SONARCLOUD_QUALITY_GATE.md) |
-| OSV y npm audit | 0 vulnerabilidades reportadas | [security-evidence](https://github.com/chiara-p581/StayHub/actions/runs/42846275834/artifacts/13779295721) |
-| Gitleaks | 0 secretos en historial y árbol actual | [secrets-evidence](https://github.com/chiara-p581/StayHub/actions/runs/42846275834/artifacts/13779411481) |
-| SAST/Pruebas | 779 JUnit, 26 frontend y matriz E2E aprobadas | [Informe de ejecución](INFORME_EJECUCION_PRUEBAS.md) |
+| OWASP ZAP autenticado | 0 FAIL; 135 PASS; 8 WARN | [artefacto #151](https://github.com/chiara-p581/StayHub/actions/runs/43878784436/artifacts/14231194114) |
+| SonarCloud | Quality Gate PASSED | [captura actual del dashboard](sonarcloud-quality-gate-3798e778.png), [job y artefacto #151](https://github.com/chiara-p581/StayHub/actions/runs/43878784436/artifacts/14230674038) |
+| OSV y npm audit | 0 vulnerabilidades reportadas | [security-evidence #151](https://github.com/chiara-p581/StayHub/actions/runs/43878784436/artifacts/14231740372) |
+| Gitleaks | Job completado correctamente | [secrets-evidence #151](https://github.com/chiara-p581/StayHub/actions/runs/43878784436/artifacts/14229954062) |
+| SAST/Pruebas | 819 JUnit, 19 integración, 26 frontend y 209 Playwright aprobadas | [Informe de ejecución](INFORME_EJECUCION_PRUEBAS.md) |
 
-## Riesgos abiertos que afectan la profundidad de la validación
+## Estado actual de los riesgos técnicos en Jira
 
 | Jira | Riesgo | Tratamiento actual |
 | --- | --- | --- |
-| [KAN-83](https://agostinabernard.atlassian.net/browse/KAN-83) | Falta suite dedicada de persistencia/MDB contra PostgreSQL y Artemis reales. | El pipeline prueba esos componentes mediante el despliegue completo. |
-| [KAN-91](https://agostinabernard.atlassian.net/browse/KAN-91) | Falta prueba automatizada de caída y recuperación del broker. | DLQ y reproceso implementados; se valida salud antes de demo. |
-| [KAN-92](https://agostinabernard.atlassian.net/browse/KAN-92) | Idempotencia no demostrada para todos los consumidores JMS. | Controles existentes cubren HTTP, OTA y notificación; falta completar la matriz JMS. |
+| [KAN-83](https://agostinabernard.atlassian.net/browse/KAN-83) | Pruebas de integración con PostgreSQL y Artemis reales. | **Finalizada** en Jira al 28/11/2026; #151 ejecutó 19 pruebas de integración. |
+| [KAN-91](https://agostinabernard.atlassian.net/browse/KAN-91) | Recuperación ante caída del broker JMS. | **Finalizada** en Jira al 28/11/2026; #151 incluyó escenarios de interrupción/reentrega en Docker. |
+| [KAN-92](https://agostinabernard.atlassian.net/browse/KAN-92) | Idempotencia de consumidores JMS. | **Finalizada** en Jira al 28/11/2026; evidencia de consumidores duplicados en backend e integración. |
 
-Estos riesgos no cambian a `NO CUMPLE` controles diferentes que sí fueron demostrados; impiden afirmar una cobertura total de resiliencia e idempotencia JMS. Su detalle operativo está en [REGISTRO_DEFECTOS.md](REGISTRO_DEFECTOS.md).
+Las tres brechas ya no se informan como abiertas: Jira las marca Finalizada. Se conserva su trazabilidad en [REGISTRO_DEFECTOS.md](REGISTRO_DEFECTOS.md).
+
+## Criterios SEC expresados como Dado / Cuando / Entonces
+
+| Criterio | Dado | Cuando | Entonces |
+| --- | --- | --- | --- |
+| SEC01 | Un cliente sin certificado PMS confiable. | Invoca el endpoint SOAP de integración. | Se rechaza el acceso y no se ejecuta la operación. |
+| SEC02 | Un usuario autenticado que altera email o precio en el request. | Crea una reserva o paga. | La identidad y el importe se obtienen del servidor; los datos manipulados no autorizan la operación. |
+| SEC03 | Un huésped que conoce el identificador de un recurso ajeno o administrativo. | Consulta o modifica ese recurso. | Se responde 403/404 según el contrato y no se filtran datos de otro propietario. |
+| SEC04 | Una respuesta contiene HTML/script/URL peligrosa controlada por usuario. | La interfaz renderiza el dato. | El contenido activo se muestra como texto seguro o se elimina y no se ejecuta. |
+| SEC05 | Una cuenta/IP excede límites o el cuerpo supera el máximo. | Repite solicitudes o envía el cuerpo. | Se aplican límites/timeouts y se devuelve 429/413; la carga nominal de 50 VU queda bajo umbral. |
+| SEC06 | Una solicitud mutadora carece de CSRF o usa transporte inseguro. | Intenta cambiar estado o acceder por HTTP. | Se rechaza y se mantienen los flags de cookies y cabeceras configuradas. |
+| SEC07 | Un webhook OTA tiene firma inválida, timestamp vencido o nonce repetido. | Solicita sincronización. | Falla la autenticación y no se encola una operación aceptada. |
+| SEC08 | Una URL de proveedor usa HTTP, loopback o destino privado. | Se configura o intenta una llamada externa. | Se rechaza antes de iniciar la conexión. |
+| SEC09 | Una cuenta acumula fallos o un administrador no validó MFA. | Intenta iniciar sesión, continuar o usar función protegida. | Se limita el acceso; la función admin exige MFA y la recuperación no expone credenciales. |
+| SEC10 | El parámetro de retorno es externo, absoluto o ambiguo. | Finaliza el login. | Se ignora el destino no permitido y se usa una página local de la allowlist. |
+| SEC11 | Un commit introduce dependencias o posibles secretos. | Corre el pipeline de seguridad. | OSV/npm y el escaneo de secretos publican evidencia; en #151 no se reportaron vulnerabilidades de dependencias. |
+| SEC12 | Hay clave idempotente repetida, ETag obsoleto o fallo durante transacción. | Se reintenta, modifica o persiste. | No se duplica el efecto, ETag obsoleto devuelve 412 y el límite transaccional preserva consistencia. |
+| SEC13 | Una solicitud inválida ocasiona error de aplicación. | El servidor la rechaza. | Devuelve Problem Details con correlation ID, sin traza ni secreto interno. |
 
 ## Conclusión
 
-Los trece criterios SEC poseen control implementado y evidencia trazable en la versión evaluada. No se detectaron vulnerabilidades High ni secretos y el Quality Gate aprobó. La aceptación queda condicionada a mantener secretos fuera del repositorio, ejecutar la CI después de cada merge y conservar visibles las tres brechas abiertas de integración/mensajería.
+Los trece criterios SEC poseen control implementado y evidencia trazable en `3798e77`. En ZAP #151 no hubo FAIL; quedaron 8 advertencias y 135 PASS. El Quality Gate aprobó. KAN-83, KAN-91 y KAN-92 figuran como Finalizada en Jira al corte de este informe.
