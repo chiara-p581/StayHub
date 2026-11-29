@@ -7,7 +7,7 @@ services:
     environment:
       POSTGRES_DB: stayhub
       POSTGRES_USER: stayhub
-      POSTGRES_PASSWORD: stayhub_local_2026
+      POSTGRES_PASSWORD: ${STAYHUB_DB_PASSWORD:?Falta STAYHUB_DB_PASSWORD. Copiá .env.example a .env y completalo.}
     volumes:
       - postgres_data:/var/lib/postgresql
       - ./docker/postgres:/docker-entrypoint-initdb.d:ro
@@ -29,7 +29,7 @@ services:
       PGPORT: "5432"
       PGDATABASE: stayhub
       PGUSER: stayhub
-      PGPASSWORD: stayhub_local_2026
+      PGPASSWORD: ${STAYHUB_DB_PASSWORD:?Falta STAYHUB_DB_PASSWORD. Copiá .env.example a .env y completalo.}
     volumes:
       - ./docker/postgres/migrations:/migrations:ro
     command:
@@ -79,6 +79,10 @@ services:
     build:
       context: .
       dockerfile: docker/wildfly/Dockerfile
+    environment:
+      # WildFly resuelve ${env.STAYHUB_DB_PASSWORD} en el datasource al arrancar,
+      # así la contraseña no queda horneada en la imagen ni en el repositorio.
+      STAYHUB_DB_PASSWORD: ${STAYHUB_DB_PASSWORD:?Falta STAYHUB_DB_PASSWORD. Copiá .env.example a .env y completalo.}
     depends_on:
       postgres:
         condition: service_healthy
