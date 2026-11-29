@@ -42,6 +42,31 @@ Esta opción levanta en contenedores la aplicación, PostgreSQL, el broker JMS
 incluido en WildFly, el mock REST de OTAs/pagos y el mock SOAP del PMS. También
 crea el esquema, usuarios locales y el catálogo mínimo de demostración.
 
+#### Paso previo obligatorio: crear el `.env`
+
+El repositorio no contiene contraseñas. Antes del primer arranque hay que crear
+el archivo `.env` a partir del ejemplo versionado y completar **una sola**
+variable:
+
+```sh
+cp .env.example .env
+```
+
+| Variable | Qué completar |
+| --- | --- |
+| `STAYHUB_DB_PASSWORD` | La contraseña que quieras para el usuario `stayhub` de PostgreSQL, de 12 caracteres o más. La elegís vos; no hay un valor predefinido. |
+
+Con eso alcanza: PostgreSQL crea la base con esa contraseña y WildFly la lee del
+entorno al arrancar. Si falta el archivo o la variable está vacía, el arranque
+se detiene con un mensaje que indica qué completar, en vez de fallar más
+adelante. `.env` está en `.gitignore` y nunca se versiona.
+
+Si cambiás la contraseña después del primer arranque, borrá el volumen de la
+base con `docker compose down --volumes` para que se recree con el valor nuevo.
+
+Una vez levantado, se ingresa con los usuarios de la sección
+[Usuarios de demostración](#usuarios-de-demostración).
+
 ### Integración continua
 
 El workflow `StayHub CI` se ejecuta en cada push y pull request hacia
@@ -105,6 +130,8 @@ debe estar iniciado antes de ejecutar el script.
 | SOAP expuesto por StayHub | `https://localhost:8443/StayHub/soap/integracion-pms?wsdl` |
 | Mock SOAP del PMS | `http://localhost:9091/PmsLegacyService?wsdl` |
 | Salud del mock REST | `http://localhost:9080/health` |
+
+### Usuarios de demostración
 
 Usuarios exclusivos del entorno local:
 

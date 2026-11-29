@@ -6,6 +6,10 @@ $ErrorActionPreference = "Stop"
 Push-Location $PSScriptRoot
 try {
 
+if (-not (Test-Path ".env")) {
+    throw "Falta el archivo .env. Creálo con 'Copy-Item .env.example .env' y completá STAYHUB_DB_PASSWORD antes de volver a ejecutar."
+}
+
 $docker = Get-Command docker -ErrorAction SilentlyContinue
 if ($null -eq $docker) {
     throw "No se encontró Docker. Instala Docker Desktop y vuelve a ejecutar start-local.cmd."
@@ -90,8 +94,7 @@ if ($LASTEXITCODE -ne 0) {
 
 Write-Host ""
 Write-Host "StayHub está listo: https://localhost:8443/StayHub/index.html"
-Write-Host "Administrador: admin@stayhub.local / StayHubDemo2026!"
-Write-Host "Huésped:       huesped@stayhub.local / StayHubDemo2026!"
+Write-Host "Las credenciales de demostración están en el README (sección «Usuarios de demostración»)."
 Write-Host "El certificado HTTPS es local y autofirmado; el navegador puede pedir confirmación."
 Start-Process "https://localhost:8443/StayHub/index.html"
 } catch {
