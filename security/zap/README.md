@@ -23,6 +23,7 @@ alertas nuevas.
 ## Ejecución segura
 
 ```bash
+cp .env.example .env   # completar STAYHUB_DB_PASSWORD la primera vez
 docker compose up --detach --build --wait --wait-timeout 600
 docker compose exec -T app /opt/jboss/load-demo.sh
 bash security/zap/run-authenticated-scan.sh

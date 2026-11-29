@@ -42,6 +42,31 @@ Esta opción levanta en contenedores la aplicación, PostgreSQL, el broker JMS
 incluido en WildFly, el mock REST de OTAs/pagos y el mock SOAP del PMS. También
 crea el esquema, usuarios locales y el catálogo mínimo de demostración.
 
+#### Paso previo obligatorio: crear el `.env`
+
+El repositorio no contiene contraseñas. Antes del primer arranque hay que crear
+el archivo `.env` a partir del ejemplo versionado y completar **una sola**
+variable:
+
+```sh
+cp .env.example .env
+```
+
+| Variable | Qué completar |
+| --- | --- |
+| `STAYHUB_DB_PASSWORD` | La contraseña que quieras para el usuario `stayhub` de PostgreSQL, de 12 caracteres o más. La elegís vos; no hay un valor predefinido. |
+
+Con eso alcanza: PostgreSQL crea la base con esa contraseña y WildFly la lee del
+entorno al arrancar. Si falta el archivo o la variable está vacía, el arranque
+se detiene con un mensaje que indica qué completar, en vez de fallar más
+adelante. `.env` está en `.gitignore` y nunca se versiona.
+
+Si cambiás la contraseña después del primer arranque, borrá el volumen de la
+base con `docker compose down --volumes` para que se recree con el valor nuevo.
+
+Una vez levantado, se ingresa con los usuarios de la sección
+[Usuarios de demostración](#usuarios-de-demostración).
+
 ### Integración continua
 
 El workflow `StayHub CI` se ejecuta en cada push y pull request hacia
@@ -57,11 +82,22 @@ y su SHA. Comprueben que todos los trabajos terminaron en verde, que SonarCloud
 aprobó el Quality Gate y que la duración total mostrada por Actions fue de
 15 minutos o menos.
 
-La evidencia consolidada de QA se mantiene en:
+### Evidencia de QA
 
-- [Informe de ejecución de pruebas](docs/qa/INFORME_EJECUCION_PRUEBAS.md)
-- [Registro de defectos](docs/qa/REGISTRO_DEFECTOS.md)
-- [Informe de seguridad y matriz SEC01–SEC13](docs/qa/MATRIZ_SEC.md)
+El documento entregable, con el informe de ejecución, la matriz SEC01–SEC13 y
+los escenarios en formato Dado / Cuando / Entonces, es:
+
+- [Clase15_Grupo2_StayHub_Testing.pdf](docs/qa/Clase15_Grupo2_StayHub_Testing.pdf)
+
+Lo acompañan la [matriz de trazabilidad](docs/qa/Matriz_Trazabilidad_StayHub.xlsx)
+y la [medición de arranque desde cero](docs/ARRANQUE_DESDE_CERO.md).
+
+El plan y estrategia de pruebas, la declaración de uso de IA y las lecciones
+aprendidas se entregan por Teams junto con este repositorio.
+
+Los archivos `INFORME_EJECUCION_PRUEBAS.md`, `REGISTRO_DEFECTOS.md` y
+`MATRIZ_SEC.md` de `docs/qa/` son borradores de trabajo de un corte anterior
+(CI #164) y no son la versión entregada: ante cualquier diferencia vale el PDF.
 
 **Requisito:** Docker Desktop instalado, con Docker Compose disponible. Si está
 cerrado, `start-local.cmd` intenta iniciarlo y espera a que el motor quede listo.
@@ -105,6 +141,8 @@ debe estar iniciado antes de ejecutar el script.
 | SOAP expuesto por StayHub | `https://localhost:8443/StayHub/soap/integracion-pms?wsdl` |
 | Mock SOAP del PMS | `http://localhost:9091/PmsLegacyService?wsdl` |
 | Salud del mock REST | `http://localhost:9080/health` |
+
+### Usuarios de demostración
 
 Usuarios exclusivos del entorno local:
 
