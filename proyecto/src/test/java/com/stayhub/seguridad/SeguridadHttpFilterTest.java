@@ -12,6 +12,22 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class SeguridadHttpFilterTest {
+    @Test void registroAnotadoCoincideConElDescriptorParaEvitarDuplicarElFiltro() throws Exception {
+        var annotation = SeguridadHttpFilter.class.getAnnotation(jakarta.servlet.annotation.WebFilter.class);
+        var xml = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder()
+                .parse(new File(System.getProperty("basedir"), "src/main/webapp/WEB-INF/web.xml"));
+        var filters = xml.getElementsByTagName("filter");
+        int coincidencias = 0;
+        for (int i = 0; i < filters.getLength(); i++) {
+            var filter = (org.w3c.dom.Element) filters.item(i);
+            if (filter.getElementsByTagName("filter-class").item(0).getTextContent()
+                    .equals(SeguridadHttpFilter.class.getName())) {
+                assertEquals(annotation.filterName(), filter.getElementsByTagName("filter-name").item(0).getTextContent());
+                coincidencias++;
+            }
+        }
+        assertEquals(1, coincidencias);
+    }
     HttpServletRequest req; HttpServletResponse res; FilterChain chain; SeguridadHttpFilter filtro;
     StringWriter body;
     @BeforeEach void preparar() throws Exception {
@@ -27,7 +43,9 @@ class SeguridadHttpFilterTest {
     }
     @Test void httpNoAccedeAContenidoProtegido() throws Exception {
         when(req.isSecure()).thenReturn(false);filtro.doFilter(req,res,chain);verify(res).setStatus(426);verifyNoInteractions(chain);
-        assertTrue(body.toString().contains("correlationId"));
+        verify(res).setContentType("application/problem+json;charset=UTF-8");
+        assertTrue(body.toString().contains("correlationId"));assertTrue(body.toString().contains("\"status\":426"));
+        assertTrue(body.toString().contains("\"type\":\"urn:stayhub:problem:solicitud-rechazada\""));
     }
     @Test void solicitudSeguraIncluyeCabeceras() throws Exception {
         filtro.doFilter(req,res,chain);verify(chain).doFilter(req,res);verify(res).setHeader(eq("Content-Security-Policy"),contains("script-src 'self'"));verify(res).setHeader("Strict-Transport-Security","max-age=31536000; includeSubDomains");
@@ -66,12 +84,41 @@ class SeguridadHttpFilterTest {
             verify(req).setAttribute(IdentidadActual.PMS_HOTELES,java.util.Set.of(1L,2L));verify(chain).doFilter(req,res);
         } finally {System.clearProperty("stayhub.pms.certificado-sha256");System.clearProperty("stayhub.pms.hoteles");}
     }
+    @Test void soapAutenticadoConDtdSeRechazaAntesDeLlegarAlEndpoint() throws Exception {
+        byte[] certBytes="cert-prueba-xxe".getBytes(StandardCharsets.UTF_8);var cert=mock(X509Certificate.class);when(cert.getEncoded()).thenReturn(certBytes);
+        System.setProperty("stayhub.pms.certificado-sha256",HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(certBytes)));System.setProperty("stayhub.pms.hoteles","1");
+        try {
+            when(req.getRequestURI()).thenReturn("/soap/integracion-pms");when(req.getMethod()).thenReturn("POST");
+            when(req.getAttribute("jakarta.servlet.request.X509Certificate")).thenReturn(new X509Certificate[]{cert});
+            cuerpo("<!DOCTYPE x [<!ENTITY archivo SYSTEM 'file:///etc/passwd'>]><x>&archivo;</x>");
+            when(req.getContentType()).thenReturn("text/xml");
+            filtro.doFilter(req,res,chain);
+            verify(res).setStatus(400);verifyNoInteractions(chain);assertFalse(body.toString().contains("root:"));
+        } finally {System.clearProperty("stayhub.pms.certificado-sha256");System.clearProperty("stayhub.pms.hoteles");}
+    }
     @Test void contenidoGrandeRechazadoAntesDelParser() throws Exception {
         var session=IdentidadFixture.sesion(1L,"HUESPED");when(req.getSession(false)).thenReturn(session);String token=Csrf.token(session);when(req.getHeader("X-CSRF-Token")).thenReturn(token);when(req.getMethod()).thenReturn("POST");when(req.getContentLengthLong()).thenReturn(100000L);
         filtro.doFilter(req,res,chain);verify(res).setStatus(413);verifyNoInteractions(chain);verify(req,never()).getInputStream();
     }
     @Test void fuerzaBrutaDevuelve429() throws Exception {
         when(req.getRequestURI()).thenReturn("/api/usuarios/login");for(int i=0;i<61;i++)filtro.doFilter(req,res,chain);verify(res).setStatus(429);verify(res).setHeader("Retry-After","900");
+    }
+
+    @Test void lecturaPublicaToleraUsuariosConcurrentesSinRelajarOperacionesProtegidas() throws Exception {
+        for (int i=0;i<181;i++) filtro.doFilter(req,res,chain);
+        verify(chain,times(181)).doFilter(req,res);
+        verify(res,never()).setStatus(429);
+
+        when(req.getRequestURI()).thenReturn("/api/reservas/mias");
+        filtro.doFilter(req,res,chain);
+        verify(chain,times(182)).doFilter(req,res);
+        verify(res,never()).setStatus(429);
+
+        var filtroProtegido = new SeguridadHttpFilter();
+        reset(chain,res); when(res.getWriter()).thenReturn(new PrintWriter(body));
+        when(req.getRequestURI()).thenReturn("/api/reservas/mias");
+        for (int i=0;i<61;i++) filtroProtegido.doFilter(req,res,chain);
+        verify(res).setStatus(429);
     }
 
     @Test void webhookHmacNoRequiereCsrfNiClaveGlobal() throws Exception {

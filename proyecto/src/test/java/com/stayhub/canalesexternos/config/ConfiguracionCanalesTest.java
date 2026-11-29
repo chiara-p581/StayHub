@@ -16,7 +16,9 @@ class ConfiguracionCanalesTest {
         System.clearProperty("stayhub.canales.timeout.conexion.ms");
         System.clearProperty("stayhub.canales.timeout.lectura.ms");
         System.clearProperty("stayhub.canales.hosts-permitidos");
+        System.clearProperty("stayhub.canales.hosts-locales");
         System.clearProperty("stayhub.canales.permitir-http-local");
+        System.clearProperty("stayhub.pms.wsdl");
     }
 
     @Test
@@ -40,6 +42,31 @@ class ConfiguracionCanalesTest {
                 () -> configuracion.urlPermitida("https://api.booking.example/v1"));
     }
 
+    @Test
+    void aceptaMockHttpDeDockerSoloConDobleOptIn() {
+        System.setProperty("stayhub.canales.hosts-permitidos", "ota-mock");
+        System.setProperty("stayhub.canales.hosts-locales", "ota-mock");
+        System.setProperty("stayhub.canales.permitir-http-local", "true");
+        assertEquals("http://ota-mock:9080/api",
+                new ConfiguracionCanales().urlPermitida("http://ota-mock:9080/api"));
+    }
+
+    @Test
+    void conservaCompatibilidadConMockLocalExplicito() {
+        System.setProperty("stayhub.canales.hosts-permitidos", "localhost");
+        System.setProperty("stayhub.canales.permitir-http-local", "true");
+        assertEquals("http://localhost:9091/api",
+                new ConfiguracionCanales().urlPermitida("http://localhost:9091/api"));
+    }
+
+    @Test
+    void rechazaMockHttpSinOptInExplicito() {
+        System.setProperty("stayhub.canales.hosts-permitidos", "ota-mock");
+        System.setProperty("stayhub.canales.permitir-http-local", "true");
+        assertThrows(CanalExternoException.class,
+                () -> new ConfiguracionCanales().urlPermitida("http://ota-mock:9080/api"));
+    }
+
     private ConfiguracionCanales configuracionConDns(String ip) {
         return new ConfiguracionCanales() {
             @Override InetAddress[] resolver(String host) throws UnknownHostException {
@@ -51,8 +78,8 @@ class ConfiguracionCanalesTest {
     @Test
     void usaTimeoutsPredeterminadosSeguros() {
         ConfiguracionCanales configuracion = new ConfiguracionCanales();
-        assertEquals(3_000, configuracion.timeoutConexionMs());
-        assertEquals(10_000, configuracion.timeoutLecturaMs());
+        assertEquals(750, configuracion.timeoutConexionMs());
+        assertEquals(1_500, configuracion.timeoutLecturaMs());
     }
 
     @Test
@@ -67,9 +94,19 @@ class ConfiguracionCanalesTest {
 
     @Test
     void rechazaTimeoutsMayoresAlContrato() {
-        System.setProperty("stayhub.canales.timeout.conexion.ms", "3001");
-        System.setProperty("stayhub.canales.timeout.lectura.ms", "10001");
+        System.setProperty("stayhub.canales.timeout.conexion.ms", "751");
+        System.setProperty("stayhub.canales.timeout.lectura.ms", "1501");
         ConfiguracionCanales configuracion = new ConfiguracionCanales();
         assertThrows(CanalExternoException.class, configuracion::timeoutConexionMs);
         assertThrows(CanalExternoException.class, configuracion::timeoutLecturaMs);
-    }}
+    }
+
+    @Test
+    void derivaElEndpointSoapSinDescargarElWsdl() {
+        System.setProperty("stayhub.canales.hosts-permitidos", "localhost");
+        System.setProperty("stayhub.canales.permitir-http-local", "true");
+        System.setProperty("stayhub.pms.wsdl", "http://localhost:9091/pms?wsdl");
+
+        assertEquals("http://localhost:9091/pms", new ConfiguracionCanales().endpointPms());
+    }
+}

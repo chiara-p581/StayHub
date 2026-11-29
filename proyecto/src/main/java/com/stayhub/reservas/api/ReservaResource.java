@@ -10,11 +10,14 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import jakarta.ws.rs.*;
 import jakarta.ws.rs.core.Context;
+import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.UriInfo;
 import java.net.URI;
 import java.util.List;
+import java.math.BigDecimal;
+import com.stayhub.seguridad.PaginaResponse;
 
 /**
  * Capa de presentación para las reservas hechas directamente en StayHub
@@ -46,8 +49,10 @@ public class ReservaResource {
     }
 
     @POST
-    public Response crear(ReservaRequest solicitud) {
-        ReservaResponse creada = servicio.crearReserva(solicitud);
+    public Response crear(@HeaderParam("Idempotency-Key") String claveIdempotencia,
+                          ReservaRequest solicitud) {
+        ReservaResponse creada = servicio.crearReserva(solicitud,
+                com.stayhub.seguridad.ClaveIdempotencia.requerida(claveIdempotencia));
         // UriInfo.getAbsolutePathBuilder() ya apunta a la URL completa de este
         // POST (con esquema, host y puerto reales); antes se armaba a mano
         // como "api/reservas/<id>", una URL relativa que no sigue el estándar
@@ -56,10 +61,12 @@ public class ReservaResource {
         return Response.created(location).entity(creada).build();
     }
 
+    /** Devuelve la reserva con su versión en el header ETag (para usar luego en If-Match). */
     @GET
     @Path("/{id}")
-    public ReservaResponse consultar(@PathParam("id") Long id) {
-        return servicio.consultarReserva(id);
+    public Response consultar(@PathParam("id") Long id) {
+        ReservaResponse reserva = servicio.consultarReserva(id);
+        return Response.ok(reserva).header(HttpHeaders.ETAG, ETagReserva.formatear(reserva.version())).build();
     }
 
     @POST
@@ -68,10 +75,18 @@ public class ReservaResource {
         return servicio.confirmarReserva(id);
     }
 
+    /**
+     * Modificación con control de concurrencia: exige If-Match con el ETag
+     * leído. ETag vigente -> 200 con el nuevo ETag; ETag obsoleto -> 412;
+     * sin If-Match -> 428.
+     */
     @PUT
     @Path("/{id}")
-    public ReservaResponse modificar(@PathParam("id") Long id, ReservaRequest solicitud) {
-        return servicio.modificarReserva(id, solicitud);
+    public Response modificar(@PathParam("id") Long id,
+                              @HeaderParam(HttpHeaders.IF_MATCH) String ifMatch,
+                              ReservaRequest solicitud) {
+        ReservaResponse modificada = servicio.modificarReserva(id, solicitud, ETagReserva.versionDesdeIfMatch(ifMatch));
+        return Response.ok(modificada).header(HttpHeaders.ETAG, ETagReserva.formatear(modificada.version())).build();
     }
 
     @DELETE
@@ -83,5 +98,19 @@ public class ReservaResource {
     @GET
     public List<ReservaResponse> listarPorHotel(@QueryParam("hotelId") Long hotelId, @QueryParam("offset") @DefaultValue("0") int offset, @QueryParam("limite") @DefaultValue("100") int limite) {
         return servicio.listarPorHotel(hotelId, offset, limite);
+    }
+
+    @GET
+    @Path("/admin")
+    public PaginaResponse<ReservaResponse> buscarAdmin(
+            @QueryParam("id") Long id,
+            @QueryParam("huesped") String huesped,
+            @QueryParam("hotelId") Long hotelId,
+            @QueryParam("estado") String estado,
+            @QueryParam("montoMin") BigDecimal montoMin,
+            @QueryParam("montoMax") BigDecimal montoMax,
+            @QueryParam("offset") @DefaultValue("0") int offset,
+            @QueryParam("limite") @DefaultValue("10") int limite) {
+        return servicio.buscarAdmin(id, huesped, hotelId, estado, montoMin, montoMax, offset, limite);
     }
 }

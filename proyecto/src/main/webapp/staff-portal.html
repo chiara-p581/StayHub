@@ -38,7 +38,7 @@
 <ul class="flex flex-col gap-sm">
 <li><a class="flex items-center gap-md px-lg py-md text-on-surface-variant font-medium hover:bg-surface-container-high hover:text-primary transition-all duration-150 ease-in-out" href="admin-dashboard.html"><span class="material-symbols-outlined">dashboard</span><span class="font-body-md text-body-md">Dashboard</span></a></li>
 <li><a class="flex items-center gap-md px-lg py-md text-on-surface-variant font-medium hover:bg-surface-container-high hover:text-primary transition-all duration-150 ease-in-out" href="inventory.html"><span class="material-symbols-outlined">inventory_2</span><span class="font-body-md text-body-md">Inventory</span></a></li>
-<li><a class="flex items-center gap-md px-lg py-md text-on-surface-variant font-medium hover:bg-surface-container-high hover:text-primary transition-all duration-150 ease-in-out" href="admin-dashboard.html#reservas-table"><span class="material-symbols-outlined">event_available</span><span class="font-body-md text-body-md">Bookings</span></a></li>
+<li><a class="flex items-center gap-md px-lg py-md text-on-surface-variant font-medium hover:bg-surface-container-high hover:text-primary transition-all duration-150 ease-in-out" href="admin-bookings.html"><span class="material-symbols-outlined">event_available</span><span class="font-body-md text-body-md">Bookings</span></a></li>
 <li><a class="flex items-center gap-md px-lg py-md text-on-surface-variant font-medium hover:bg-surface-container-high hover:text-primary transition-all duration-150 ease-in-out" href="channels-sync.html"><span class="material-symbols-outlined">hub</span><span class="font-body-md text-body-md">Channels</span></a></li>
 <li><a class="flex items-center gap-md px-lg py-md text-on-surface-variant font-medium hover:bg-surface-container-high hover:text-primary transition-all duration-150 ease-in-out" href="payments.html"><span class="material-symbols-outlined">payments</span><span class="font-body-md text-body-md">Payments</span></a></li>
 <li><a class="flex items-center gap-md px-lg py-md text-primary font-bold border-r-4 border-primary bg-primary-container/10 transition-all duration-150 ease-in-out" href="staff-portal.html"><span class="material-symbols-outlined icon-filled">groups</span><span class="font-body-md text-body-md">Staff</span></a></li>
@@ -48,7 +48,7 @@
 <div id="perfil-admin" class="flex items-center gap-md"></div>
 </div>
 </nav>
-<main class="flex-1 md:ml-64 p-lg md:p-xxl pb-32 md:pb-xxl max-w-container-max mx-auto w-full">
+<main class="flex-1 p-lg md:p-xxl pb-32 md:pb-xxl max-w-container-max mx-auto w-full">
 <div id="acceso-denegado" class="hidden p-lg rounded-xl bg-surface-container-lowest border border-outline-variant/20 text-center">
 <p class="font-body-lg text-body-lg text-on-surface-variant">This section is for staff members with the ADMIN role only. <a href="index.html" class="text-primary underline">Back to home</a>.</p>
 </div>
@@ -69,7 +69,7 @@ This page is still a visual mockup: the staff directory and notice board do not 
 <span class="material-symbols-outlined icon-filled">campaign</span>
 <h3 class="font-title-lg text-title-lg">Post Announcement</h3>
 </div>
-<textarea class="w-full bg-surface text-on-surface border border-outline-variant/50 rounded-lg p-md font-body-md min-h-[120px] focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all resize-none" placeholder="Draft a new message to all staff members..."></textarea>
+<textarea id="staff-announcement" aria-label="Announcement message" class="w-full bg-surface text-on-surface border border-outline-variant/50 rounded-lg p-md font-body-md min-h-[120px] focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all resize-none" placeholder="Draft a new message to all staff members..."></textarea>
 </div>
 <div class="flex justify-between items-center mt-md">
 <div class="flex gap-sm">
@@ -129,7 +129,7 @@ This page is still a visual mockup: the staff directory and notice board do not 
 <td class="px-lg py-sm min-h-[56px]">
 <div class="flex items-center gap-md">
 <div class="w-10 h-10 rounded-full bg-surface-variant overflow-hidden">
-<img alt="David Miller" class="w-full h-full object-cover" data-alt="A portrait of a young professional male receptionist in his 20s. He has a neat, modern haircut and is smiling warmly. He is wearing a crisp white shirt with a subtle, dark gray vest. The background is a soft, out-of-focus boutique hotel front desk environment. Warm, inviting lighting." src="assets/images/stayhub-costa.png"/>
+<img alt="" class="w-full h-full object-cover" data-alt="A portrait of a young professional male receptionist in his 20s. He has a neat, modern haircut and is smiling warmly. He is wearing a crisp white shirt with a subtle, dark gray vest. The background is a soft, out-of-focus boutique hotel front desk environment. Warm, inviting lighting." src="assets/images/stayhub-costa.png"/>
 </div>
 <span class="font-medium text-primary">David Miller</span>
 </div>
@@ -152,7 +152,7 @@ This page is still a visual mockup: the staff directory and notice board do not 
 <td class="px-lg py-sm min-h-[56px]">
 <div class="flex items-center gap-md">
 <div class="w-10 h-10 rounded-full bg-surface-variant overflow-hidden">
-<img alt="Elena Rostova" class="w-full h-full object-cover" data-alt="A portrait of a middle-aged female housekeeping supervisor. She has a practical, tidy hairstyle and a kind but focused expression. She is wearing a professional, charcoal gray tunic uniform. The background suggests a bright, clean hotel corridor. Natural, clear lighting." src="assets/images/stayhub-resort-hero.png"/>
+<img alt="" class="w-full h-full object-cover" data-alt="A portrait of a middle-aged female housekeeping supervisor. She has a practical, tidy hairstyle and a kind but focused expression. She is wearing a professional, charcoal gray tunic uniform. The background suggests a bright, clean hotel corridor. Natural, clear lighting." src="assets/images/stayhub-resort-hero.png"/>
 </div>
 <span class="font-medium text-primary">Elena Rostova</span>
 </div>
@@ -198,7 +198,7 @@ This page is still a visual mockup: the staff directory and notice board do not 
 <td class="px-lg py-sm min-h-[56px]">
 <div class="flex items-center gap-md">
 <div class="w-10 h-10 rounded-full bg-surface-variant overflow-hidden">
-<img alt="Thomas Wright" class="w-full h-full object-cover" data-alt="A portrait of a male maintenance technician in his 40s. He has short hair and a rugged, reliable appearance. He is wearing a dark blue polo shirt with a subtle hotel logo. The background is a slightly dim, industrial-looking maintenance area. Practical, direct lighting." src="assets/images/stayhub-patagonia.png"/>
+<img alt="" class="w-full h-full object-cover" data-alt="A portrait of a male maintenance technician in his 40s. He has short hair and a rugged, reliable appearance. He is wearing a dark blue polo shirt with a subtle hotel logo. The background is a slightly dim, industrial-looking maintenance area. Practical, direct lighting." src="assets/images/stayhub-patagonia.png"/>
 </div>
 <span class="font-medium text-primary">Thomas Wright</span>
 </div>

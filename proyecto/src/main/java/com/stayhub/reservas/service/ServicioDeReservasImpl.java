@@ -3,6 +3,7 @@ package com.stayhub.reservas.service;
 import com.stayhub.seguridad.*;
 import com.stayhub.usuarios.contrato.ServicioDeUsuarios;
 import com.stayhub.inventarioytarifas.contrato.ServicioDeInventarioYTarifas;
+import com.stayhub.inventarioytarifas.cache.VersionLecturasInventario;
 import com.stayhub.pagos.repository.PagoRepository;
 import com.stayhub.canalesexternos.contrato.interno.ResultadoOperacionReserva;
 import com.stayhub.canalesexternos.contrato.interno.ServicioDeReservasPort;
@@ -24,6 +25,7 @@ import jakarta.inject.Inject;
 
 import java.util.List;
 import java.util.Optional;
+import java.time.LocalDate;
 
 /**
  * Núcleo de ServicioDeReservas.
@@ -70,9 +72,21 @@ public class ServicioDeReservasImpl implements ServicioDeReservasPort, ServicioD
     private Instance<GestionDeDisponibilidadPort> disponibilidad;
 
     /** 256 locks acotados por referencia. La restricción única en DB protege duplicados entre nodos. */
-    private static final Object[] CANDADOS = java.util.stream.IntStream.range(0, 256).mapToObj(i -> new Object()).toArray();
-    private Object candadoPara(String canal, String referenciaExterna) {
-        return CANDADOS[Math.floorMod(java.util.Objects.hash(canal, referenciaExterna), CANDADOS.length)];
+    private static final java.util.concurrent.locks.ReentrantLock[] CANDADOS = java.util.stream.IntStream.range(0, 256)
+            .mapToObj(i -> new java.util.concurrent.locks.ReentrantLock()).toArray(java.util.concurrent.locks.ReentrantLock[]::new);
+
+    /**
+     * Ejecuta la acción con el candado de la referencia. Se usa un ReentrantLock y no
+     * {@code synchronized} porque la especificación EJB no permite bloques sincronizados.
+     */
+    private <T> T conCandado(String canal, String referenciaExterna, java.util.function.Supplier<T> accion) {
+        var candado = CANDADOS[Math.floorMod(java.util.Objects.hash(canal, referenciaExterna), CANDADOS.length)];
+        candado.lock();
+        try {
+            return accion.get();
+        } finally {
+            candado.unlock();
+        }
     }
 
     // ------------------------------------------------------------------
@@ -83,7 +97,7 @@ public class ServicioDeReservasImpl implements ServicioDeReservasPort, ServicioD
     @PermitAll
     public ResultadoOperacionReserva crearDesdeCanal(SolicitudReserva solicitud) {
         validar(solicitud);
-        synchronized (candadoPara(solicitud.canal(), solicitud.referenciaExterna())) {
+        return conCandado(solicitud.canal(), solicitud.referenciaExterna(), () -> {
             Optional<Reserva> existente = repositorio.buscarPorCanalYReferencia(
                     solicitud.canal(), solicitud.referenciaExterna());
             if (existente.isPresent()) {
@@ -94,15 +108,16 @@ public class ServicioDeReservasImpl implements ServicioDeReservasPort, ServicioD
             Reserva reserva = ReservaMapper.nuevaDesdeCanal(solicitud);
             holdYConfirmarEnUnPaso(reserva);
             repositorio.guardar(reserva);
+            VersionLecturasInventario.invalidar();
             return ReservaMapper.aResultadoOperacion(reserva);
-        }
+        });
     }
 
     @Override
     @PermitAll
     public ResultadoOperacionReserva modificarDesdeCanal(SolicitudReserva solicitud) {
         validar(solicitud);
-        synchronized (candadoPara(solicitud.canal(), solicitud.referenciaExterna())) {
+        return conCandado(solicitud.canal(), solicitud.referenciaExterna(), () -> {
             Reserva reserva = repositorio.buscarPorCanalYReferencia(solicitud.canal(), solicitud.referenciaExterna())
                     .orElseThrow(() -> noEncontrada(solicitud.canal(), solicitud.referenciaExterna()));
 
@@ -115,14 +130,15 @@ public class ServicioDeReservasImpl implements ServicioDeReservasPort, ServicioD
 
             reemplazarHoldYConfirmar(reserva, solicitud);
             repositorio.guardar(reserva);
+            VersionLecturasInventario.invalidar();
             return ReservaMapper.aResultadoOperacion(reserva);
-        }
+        });
     }
 
     @Override
     @PermitAll
     public ResultadoOperacionReserva cancelarDesdeCanal(String canal, String referenciaExterna) {
-        synchronized (candadoPara(canal, referenciaExterna)) {
+        return conCandado(canal, referenciaExterna, () -> {
             Reserva reserva = repositorio.buscarPorCanalYReferencia(canal, referenciaExterna)
                     .orElseThrow(() -> noEncontrada(canal, referenciaExterna));
 
@@ -132,11 +148,14 @@ public class ServicioDeReservasImpl implements ServicioDeReservasPort, ServicioD
                 return ReservaMapper.aResultadoOperacion(reserva);
             }
 
+            exigirTransicion(reserva, EstadoReserva.CANCELADA);
+
             liberarHoldSiExiste(reserva);
             reserva.cancelar();
             repositorio.guardar(reserva);
+            VersionLecturasInventario.invalidar();
             return ReservaMapper.aResultadoOperacion(reserva);
-        }
+        });
     }
 
     // ------------------------------------------------------------------
@@ -146,10 +165,21 @@ public class ServicioDeReservasImpl implements ServicioDeReservasPort, ServicioD
     @Override
     @PermitAll
     public ReservaResponse crearReserva(ReservaRequest solicitud) {
+        return crearReserva(solicitud, null);
+    }
+
+    @Override
+    @PermitAll
+    public ReservaResponse crearReserva(ReservaRequest solicitud, String claveIdempotencia) {
         identidad.exigirHuesped();
         var usuario = usuarios.buscarPorId(identidad.usuarioId());
         validarDirecta(solicitud);
+        String clave = ClaveIdempotencia.normalizar(claveIdempotencia);
         repositorio.bloquearUsuario(usuario.id());
+        if (clave != null) {
+            Optional<Reserva> existente = repositorio.buscarPorUsuarioYClaveIdempotencia(usuario.id(), clave);
+            if (existente.isPresent()) return ReservaMapper.aResponse(existente.get());
+        }
         if (repositorio.contarPendientesPorUsuario(usuario.id()) >= 10)
             throw new SeguridadException(429, "Tenés demasiadas reservas pendientes de pago");
         var tarifa = precio(solicitud.hotelId(), solicitud.tipoHabitacion(), solicitud.cantidadHabitaciones(), solicitud.checkIn(), solicitud.checkOut());
@@ -158,8 +188,10 @@ public class ServicioDeReservasImpl implements ServicioDeReservasPort, ServicioD
                 solicitud.huespedTelefono(), tarifa.importe().multiply(java.math.BigDecimal.valueOf(solicitud.cantidadHabitaciones())), tarifa.moneda());
         Reserva reserva = ReservaMapper.nuevaDirecta(segura);
         reserva.asignarPropietario(usuario.id());
+        if (clave != null) reserva.asignarClaveIdempotencia(clave);
         iniciarHold(reserva);
         repositorio.guardar(reserva);
+        VersionLecturasInventario.invalidar();
         return ReservaMapper.aResponse(reserva);
     }
 
@@ -198,9 +230,15 @@ public class ServicioDeReservasImpl implements ServicioDeReservasPort, ServicioD
             // liberación del hold (mismo criterio que cancelarDesdeCanal).
             return ReservaMapper.aResponse(reserva);
         }
+        if (reserva.getCheckOut().isBefore(LocalDate.now())) {
+            throw new ReservaException(CodigoErrorReserva.TRANSICION_DE_ESTADO_INVALIDA,
+                    "A completed stay cannot be cancelled");
+        }
+        exigirTransicion(reserva, EstadoReserva.CANCELADA);
         liberarHoldSiExiste(reserva);
         reserva.cancelar();
         repositorio.guardar(reserva);
+        VersionLecturasInventario.invalidar();
         return ReservaMapper.aResponse(reserva);
     }
 
@@ -208,8 +246,18 @@ public class ServicioDeReservasImpl implements ServicioDeReservasPort, ServicioD
     @Override
     @PermitAll
     public ReservaResponse modificarReserva(Long id, ReservaRequest solicitud) {
+        return modificarReserva(id, solicitud, CUALQUIER_VERSION);
+    }
+
+    /** Solo reservas pendientes: un cambio de una reserva pagada necesita ajuste de pago explícito. */
+    @Override
+    @PermitAll
+    public ReservaResponse modificarReserva(Long id, ReservaRequest solicitud, Long versionEsperada) {
+        // Lock pesimista + chequeo de versión: aunque dos pedidos lleguen a la
+        // vez, el segundo espera al primero y después ve la versión nueva.
         Reserva reserva = buscarBloqueando(id);
-        identidad.autorizarReserva(reserva);
+        identidad.autorizarReserva(reserva);   // primero 404/403, para no filtrar info
+        verificarVersion(reserva, versionEsperada);
         if (reserva.getEstado() == EstadoReserva.CANCELADA || reserva.getEstado() == EstadoReserva.RECHAZADA) {
             throw new ReservaException(CodigoErrorReserva.TRANSICION_DE_ESTADO_INVALIDA,
                     "No se puede modificar una reserva en estado " + reserva.getEstado());
@@ -241,7 +289,26 @@ public class ServicioDeReservasImpl implements ServicioDeReservasPort, ServicioD
             reserva.iniciarHold(nuevoHoldId);
         }
         repositorio.guardar(reserva);
+        repositorio.sincronizar();
+        VersionLecturasInventario.invalidar();
         return ReservaMapper.aResponse(reserva);
+    }
+
+    /** Control de concurrencia optimista: el If-Match debe coincidir con la versión actual. */
+    private static void verificarVersion(Reserva reserva, Long versionEsperada) {
+        if (versionEsperada == null) {
+            throw new ReservaException(CodigoErrorReserva.VERSION_REQUERIDA,
+                    "Falta el header If-Match: consultá la reserva y enviá su ETag para modificarla");
+        }
+        if (versionEsperada == CUALQUIER_VERSION) {
+            return;
+        }
+        long actual = ReservaMapper.versionDe(reserva);
+        if (versionEsperada != actual) {
+            throw new ReservaException(CodigoErrorReserva.VERSION_OBSOLETA,
+                    "La reserva fue modificada por otro pedido (versión actual " + actual
+                            + ", enviada " + versionEsperada + "); volvé a consultarla e intentá de nuevo");
+        }
     }
 
     @Override
@@ -346,6 +413,13 @@ public class ServicioDeReservasImpl implements ServicioDeReservasPort, ServicioD
     private void liberarHoldSiExiste(Reserva reserva) {
         if (reserva.getHoldId() != null) {
             disponibilidad().liberarHold(reserva.getHoldId());
+        }
+    }
+
+    private void exigirTransicion(Reserva reserva, EstadoReserva destino) {
+        if (!reserva.getEstado().permiteTransicionA(destino)) {
+            throw new ReservaException(CodigoErrorReserva.TRANSICION_DE_ESTADO_INVALIDA,
+                    "No se puede cambiar una reserva de " + reserva.getEstado() + " a " + destino);
         }
     }
 
@@ -457,6 +531,18 @@ public class ServicioDeReservasImpl implements ServicioDeReservasPort, ServicioD
     public List<ReservaResponse> listarPorHotel(Long hotelId, int offset, int limite) {
         identidad.autorizarListado(hotelId);
         return repositorio.listarPorHotel(hotelId, offset, Limites.pagina(offset, limite)).stream().map(ReservaMapper::aResponse).toList();
+    }
+
+    @Override
+    @PermitAll
+    public PaginaResponse<ReservaResponse> buscarAdmin(Long id, String huesped, Long hotelId, String estado,
+            java.math.BigDecimal montoMin, java.math.BigDecimal montoMax, int offset, int limite) {
+        if (!identidad.admin()) throw new SeguridadException(403, "Esta operación requiere rol ADMIN");
+        int pagina = Limites.pagina(offset, limite);
+        var items = repositorio.buscarAdmin(id, huesped, hotelId, estado, montoMin, montoMax, offset, pagina)
+                .stream().map(ReservaMapper::aResponse).toList();
+        return new PaginaResponse<>(items,
+                repositorio.contarAdmin(id, huesped, hotelId, estado, montoMin, montoMax), offset, pagina);
     }
     @Override
     @PermitAll

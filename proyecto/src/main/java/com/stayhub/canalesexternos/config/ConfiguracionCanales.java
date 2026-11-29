@@ -10,14 +10,24 @@ import java.util.Set;
 import java.util.stream.Collectors;
 @ApplicationScoped
 public class ConfiguracionCanales {
-    private static final long TIMEOUT_CONEXION_PREDETERMINADO_MS = 3_000;
-    private static final long TIMEOUT_LECTURA_PREDETERMINADO_MS = 10_000;
+    private static final long TIMEOUT_CONEXION_PREDETERMINADO_MS = 750;
+    private static final long TIMEOUT_LECTURA_PREDETERMINADO_MS = 1_500;
 
     public String urlOta(Canal canal) { return urlPermitida(requerida("stayhub.ota." + canal.name().toLowerCase() + ".url")); }
     public String tokenOta(Canal canal) { return opcional("stayhub.ota." + canal.name().toLowerCase() + ".token"); }
     public String wsdlPms() { return urlPermitida(requerida("stayhub.pms.wsdl")); }
-    public long timeoutConexionMs() { return enteroAcotado("stayhub.canales.timeout.conexion.ms", TIMEOUT_CONEXION_PREDETERMINADO_MS, 3_000); }
-    public long timeoutLecturaMs() { return enteroAcotado("stayhub.canales.timeout.lectura.ms", TIMEOUT_LECTURA_PREDETERMINADO_MS, 10_000); }
+    public String endpointPms() {
+        URI wsdl = URI.create(wsdlPms());
+        try {
+            return new URI(wsdl.getScheme(), null, wsdl.getHost(), wsdl.getPort(),
+                    wsdl.getPath(), null, null).toString();
+        } catch (java.net.URISyntaxException ex) {
+            throw new CanalExternoException(CodigoErrorCanal.SOLICITUD_INVALIDA,
+                    "La URL del PMS no permite derivar un endpoint SOAP válido", ex);
+        }
+    }
+    public long timeoutConexionMs() { return enteroAcotado("stayhub.canales.timeout.conexion.ms", TIMEOUT_CONEXION_PREDETERMINADO_MS, 750); }
+    public long timeoutLecturaMs() { return enteroAcotado("stayhub.canales.timeout.lectura.ms", TIMEOUT_LECTURA_PREDETERMINADO_MS, 1_500); }
     private String requerida(String clave) {
         String valor = opcional(clave);
         if (valor == null || valor.isBlank()) throw new CanalExternoException(
@@ -47,14 +57,17 @@ public class ConfiguracionCanales {
             URI uri = URI.create(valor);
             String host = uri.getHost();
             boolean localHttp = Boolean.parseBoolean(opcional("stayhub.canales.permitir-http-local"));
+            boolean hostLocalPermitido = host != null && hostsLocales().contains(host.toLowerCase());
+            boolean httpLocalAutorizado = localHttp && "http".equalsIgnoreCase(uri.getScheme())
+                    && (esLocal(host) || hostLocalPermitido);
             boolean esquemaValido = "https".equalsIgnoreCase(uri.getScheme())
-                    || (localHttp && "http".equalsIgnoreCase(uri.getScheme()) && esLocal(host));
+                    || httpLocalAutorizado;
             if (!esquemaValido || host == null || uri.getUserInfo() != null || uri.getFragment() != null
-                    || (hostBloqueado(host) && !(localHttp && "http".equalsIgnoreCase(uri.getScheme()) && esLocal(host)))
+                    || (hostBloqueado(host) && !httpLocalAutorizado)
                     || !hostsPermitidos().contains(host.toLowerCase())) {
                 throw new IllegalArgumentException();
             }
-            if (!(localHttp && "http".equalsIgnoreCase(uri.getScheme()) && esLocal(host))) {
+            if (!httpLocalAutorizado) {
                 validarDirecciones(host);
             }
             return uri.toString();
@@ -94,8 +107,15 @@ public class ConfiguracionCanales {
                 .filter(s -> !s.isBlank()).collect(Collectors.toUnmodifiableSet());
     }
 
+    private Set<String> hostsLocales() {
+        String valor = opcional("stayhub.canales.hosts-locales");
+        if (valor == null || valor.isBlank()) return Set.of();
+        return Arrays.stream(valor.split(",")).map(String::trim).map(String::toLowerCase)
+                .filter(s -> !s.isBlank()).collect(Collectors.toUnmodifiableSet());
+    }
+
     private boolean esLocal(String host) {
-        return host != null && (host.equalsIgnoreCase("localhost") || host.equals("127.0.0.1") || host.equals("::1"));
+        return "localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host) || "::1".equals(host);
     }
 
     private boolean hostBloqueado(String host) {

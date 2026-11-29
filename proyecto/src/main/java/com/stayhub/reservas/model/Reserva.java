@@ -1,5 +1,7 @@
 package com.stayhub.reservas.model;
 
+import com.stayhub.reservas.exception.CodigoErrorReserva;
+import com.stayhub.reservas.exception.ReservaException;
 import jakarta.persistence.*;
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -41,10 +43,17 @@ public class Reserva {
     @Column(name = "usuario_id")
     private Long usuarioId;
 
+    @Column(name = "clave_idempotencia", length = 80)
+    private String claveIdempotencia;
+
     public Long getUsuarioId() { return usuarioId; }
     public void asignarPropietario(Long id) {
         if (usuarioId != null || id == null) throw new IllegalStateException("Propietario inmutable");
         usuarioId = id;
+    }
+    public void asignarClaveIdempotencia(String clave) {
+        if (claveIdempotencia != null || clave == null) throw new IllegalStateException("Clave de idempotencia inmutable");
+        claveIdempotencia = clave;
     }
 
     @Column(name = "hotel_id", nullable = false)
@@ -114,44 +123,57 @@ public class Reserva {
 
     /** Se retuvo el cupo pero todavía no se confirmó (flujo de reserva directa con hold). */
     public void iniciarHold(String holdId) {
+        transicionarA(EstadoReserva.PENDIENTE);
         this.holdId = holdId;
-        this.estado = EstadoReserva.PENDIENTE;
         this.fechaActualizacion = LocalDateTime.now();
     }
 
     public void confirmar(String holdConfirmadoId) {
+        transicionarA(EstadoReserva.CONFIRMADA);
         this.holdId = holdConfirmadoId;
-        this.estado = EstadoReserva.CONFIRMADA;
         this.fechaActualizacion = LocalDateTime.now();
     }
 
     public void rechazar() {
-        this.estado = EstadoReserva.RECHAZADA;
+        transicionarA(EstadoReserva.RECHAZADA);
         this.fechaActualizacion = LocalDateTime.now();
     }
 
     public void cancelar() {
-        this.estado = EstadoReserva.CANCELADA;
+        transicionarA(EstadoReserva.CANCELADA);
         this.fechaActualizacion = LocalDateTime.now();
     }
 
     public void actualizarDatos(LocalDate checkIn, LocalDate checkOut, String tipoHabitacion,
                                  int cantidadHabitaciones, BigDecimal precioTotal) {
+        transicionarA(EstadoReserva.MODIFICADA);
         this.checkIn = checkIn;
         this.checkOut = checkOut;
         this.tipoHabitacion = tipoHabitacion;
         this.cantidadHabitaciones = cantidadHabitaciones;
         this.precioTotal = precioTotal;
-        this.estado = EstadoReserva.MODIFICADA;
         this.fechaActualizacion = LocalDateTime.now();
+    }
+
+    private void transicionarA(EstadoReserva destino) {
+        if (estado == destino) return;
+        if (!estado.permiteTransicionA(destino)) {
+            throw new ReservaException(CodigoErrorReserva.TRANSICION_DE_ESTADO_INVALIDA,
+                    "No se puede cambiar una reserva de " + estado + " a " + destino);
+        }
+        estado = destino;
     }
 
     // --- getters (sin setters sueltos, para que los cambios de estado pasen
     //     siempre por los métodos de arriba y la entidad se mantenga consistente) ---
 
     public Long getId() { return id; }
+
+    /** Versión de control optimista (@Version). Se expone como ETag en la API REST. */
+    public Long getVersion() { return version; }
     public String getCanal() { return canal; }
     public String getReferenciaExterna() { return referenciaExterna; }
+    public String getClaveIdempotencia() { return claveIdempotencia; }
     public Long getHotelId() { return hotelId; }
     public String getTipoHabitacion() { return tipoHabitacion; }
     public int getCantidadHabitaciones() { return cantidadHabitaciones; }

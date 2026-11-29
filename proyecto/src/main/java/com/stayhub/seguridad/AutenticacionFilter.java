@@ -37,14 +37,9 @@ public class AutenticacionFilter implements ContainerRequestFilter {
         if ("OPTIONS".equals(metodo)) return;
         if (esPublica(ruta, metodo)) return;
 
-        HttpSession sesion = request.getSession(false);
-        if (sesion != null && sesionExpirada(sesion, System.currentTimeMillis())) {
-            sesion.invalidate();
-            abortar(contexto, Response.Status.UNAUTHORIZED, "SESION_EXPIRADA",
-                    "La sesión expiró. Iniciá sesión nuevamente");
-            return;
-        }
-        String rol = sesion == null ? null : (String) sesion.getAttribute("usuarioRol");
+        // La identidad sale del JWT ya validado por MecanismoJwt (firma, emisor, vencimiento, revocación).
+        CredencialActual credencial = CredencialActual.de(request);
+        String rol = credencial == null ? null : credencial.rol();
 
         if (esWebhookOta(ruta)) {
             if (firmaWebhookValida(contexto, ruta, metodo)) {
@@ -55,8 +50,20 @@ public class AutenticacionFilter implements ContainerRequestFilter {
                     "La firma del webhook no es válida o el mensaje ya fue procesado");
             return;
         }
-        if (rol == null || sesion.getAttribute("usuarioId") == null) {
-            abortar(contexto, Response.Status.UNAUTHORIZED, "NO_AUTENTICADO", "Iniciá sesión para continuar");
+        if (credencial == null) {
+            if (CredencialActual.tokenInvalido(request)) {
+                abortar(contexto, Response.Status.UNAUTHORIZED, "TOKEN_INVALIDO",
+                        "El token de acceso no es válido o expiró. Iniciá sesión nuevamente");
+            } else {
+                abortar(contexto, Response.Status.UNAUTHORIZED, "NO_AUTENTICADO", "Iniciá sesión para continuar");
+            }
+            return;
+        }
+        if ("ADMIN".equals(rol)
+                && !credencial.mfaVerificada()
+                && !esFlujoMfaPermitido(ruta, metodo)) {
+            abortar(contexto, Response.Status.FORBIDDEN, "MFA_REQUERIDO",
+                    "Activá y validá MFA para continuar");
             return;
         }
         if ("ADMIN".equals(rol) && esCompra(ruta, metodo)) {
@@ -66,6 +73,18 @@ public class AutenticacionFilter implements ContainerRequestFilter {
         }
         if (requiereAdmin(ruta, metodo) && !"ADMIN".equals(rol)) {
             abortar(contexto, Response.Status.FORBIDDEN, "ACCESO_DENEGADO", "Esta operación requiere rol ADMIN");
+            return;
+        }
+        if (requiereAdmin(ruta, metodo) && "ADMIN".equals(rol)
+                && !credencial.mfaVerificada()) {
+            abortar(contexto, Response.Status.FORBIDDEN, "MFA_REQUERIDO", "Activá y validá MFA para continuar");
+            return;
+        }
+        if (requiereReautenticacion(ruta, metodo) && "ADMIN".equals(rol)) {
+            long instante = credencial.reautenticadoEn();
+            long ahora = System.currentTimeMillis();
+            if (instante <= 0 || instante > ahora + 30_000L || ahora - instante > 5 * 60_000L)
+                abortar(contexto, Response.Status.FORBIDDEN, "REAUTENTICACION_REQUERIDA", "Volvé a confirmar contraseña y MFA");
         }
     }
 
@@ -93,7 +112,8 @@ public class AutenticacionFilter implements ContainerRequestFilter {
     boolean esPublica(String ruta, String metodo) {
         // Registro, login y recuperación de contraseña: se usan sin sesión iniciada
         if ("POST".equals(metodo) && ("usuarios".equals(ruta) || "usuarios/login".equals(ruta)
-                || "usuarios/recuperar-password".equals(ruta) || "usuarios/resetear-password".equals(ruta))) return true;
+                || "usuarios/recuperar-password".equals(ruta) || "usuarios/resetear-password".equals(ruta)
+                || "usuarios/mfa/verificar-login".equals(ruta))) return true;
         if ("GET".equals(metodo) && ruta.equals("seguridad/csrf")) return true;
         if ("GET".equals(metodo) && (ruta.equals("hoteles") || ruta.startsWith("hoteles/"))) return true;
         if ("GET".equals(metodo) && ruta.startsWith("catalogo-canales/")) return true;
@@ -101,6 +121,7 @@ public class AutenticacionFilter implements ContainerRequestFilter {
     }
 
     boolean esCompra(String ruta, String metodo) {
+        if (ruta.matches("pagos/admin/[^/]+/reembolso")) return false;
         return !"GET".equals(metodo) && (ruta.startsWith("carrito")
                 || ruta.equals("reservas") || ruta.startsWith("pagos"));
     }
@@ -112,7 +133,22 @@ public class AutenticacionFilter implements ContainerRequestFilter {
                 || ruta.startsWith("notificaciones/")
                 || (!"GET".equals(metodo) && ruta.startsWith("hoteles"))
                 || (!"GET".equals(metodo) && ruta.startsWith("inventario-tarifas/"))
+                || ruta.startsWith("pagos/admin")
+                || ruta.startsWith("reservas/admin")
                 || ("GET".equals(metodo) && "reservas".equals(ruta));
+    }
+
+    boolean requiereReautenticacion(String ruta, String metodo) {
+        return !"GET".equals(metodo) && (requiereAdmin(ruta, metodo)
+                || "usuarios/mfa/codigos-recuperacion/regenerar".equals(ruta)
+                || "usuarios/mfa/reiniciar".equals(ruta));
+    }
+
+    boolean esFlujoMfaPermitido(String ruta, String metodo) {
+        return ("POST".equals(metodo) && ("usuarios/mfa/preparar".equals(ruta)
+                || "usuarios/mfa/activar".equals(ruta)))
+                || ("GET".equals(metodo) && "usuarios/mfa/estado".equals(ruta))
+                || ("DELETE".equals(metodo) && "usuarios/sesion".equals(ruta));
     }
 
     boolean esWebhookOta(String ruta) {

@@ -2,7 +2,7 @@ package com.stayhub.seguridad;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import jakarta.servlet.http.HttpSession;
+import jakarta.enterprise.inject.spi.CDI;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -22,7 +22,14 @@ public final class AuditoriaSeguridad {
     private static final Pattern ID_VALIDO = Pattern.compile("[A-Za-z0-9._-]{8,64}");
     private static final Pattern VALOR_SEGURO = Pattern.compile("[A-Za-z0-9áéíóúÁÉÍÓÚñÑ._:/@ -]{0,160}");
     private static final Logger AUDIT = Logger.getLogger("stayhub.security.audit");
-    private static final Logger ERROR = Logger.getLogger("stayhub.error");
+
+    /**
+     * Los errores van a otra categoría de log (stayhub.error) con su propio archivo en WildFly
+     * (config/seguridad-a-logging.cli), por eso no se unifica con AUDIT.
+     */
+    private static final class CanalErrores {
+        static final Logger LOG = Logger.getLogger("stayhub.error");
+    }
 
     private AuditoriaSeguridad() {}
 
@@ -42,20 +49,34 @@ public final class AuditoriaSeguridad {
 
     public static void registrar(HttpServletRequest request, String accion, String resultado,
                                  String recurso, String detalle) {
-        HttpSession sesion = request == null ? null : request.getSession(false);
-        Object actor = sesion == null ? null : sesion.getAttribute("usuarioId");
-        Object rol = sesion == null ? null : sesion.getAttribute("usuarioRol");
+        // El actor y el rol salen del JWT ya validado, no de la sesión.
+        CredencialActual credencial = request == null ? null : CredencialActual.de(request);
+        Object actor = credencial == null ? null : credencial.usuarioId();
+        Object rol = credencial == null ? null : credencial.rol();
         String origen = request == null ? "desconocido" : huella(request.getRemoteAddr());
+        Instant fecha = Instant.now();
+        String correlacion = correlationId(request);
+        String actorId = actor == null ? "anonimo" : String.valueOf(actor);
+        String nombreRol = rol == null ? "ANONIMO" : String.valueOf(rol);
         AUDIT.info(() -> "AUDIT " + json(
-                "fecha", Instant.now().toString(),
-                "correlationId", correlationId(request),
-                "actorId", actor == null ? "anonimo" : String.valueOf(actor),
-                "rol", rol == null ? "ANONIMO" : String.valueOf(rol),
+                "fecha", fecha.toString(),
+                "correlationId", correlacion,
+                "actorId", actorId,
+                "rol", nombreRol,
                 "accion", accion,
                 "resultado", resultado,
                 "recurso", recurso,
                 "origenHash", origen,
                 "detalle", detalle));
+        try {
+            CDI.current().select(AuditoriaPersistente.class).get().guardar(fecha, correlacion,
+                    actorId, nombreRol, accion, resultado, recurso, origen, detalle);
+        } catch (IllegalStateException ex) {
+            // Ejecución fuera de un contenedor CDI (por ejemplo, unit tests).
+        } catch (RuntimeException ex) {
+            // La auditoría local nunca se pierde porque falle el almacenamiento central.
+            CanalErrores.LOG.log(Level.WARNING, "AUDIT_PERSISTENCE_UNAVAILABLE correlationId=" + correlacion);
+        }
     }
 
     public static void registrarUnaVez(HttpServletRequest request, String accion, String resultado,
@@ -73,7 +94,7 @@ public final class AuditoriaSeguridad {
         }
         String linea = "ERROR " + json("fecha", Instant.now().toString(),
                 "correlationId", correlationId(request), "tipo", tipo, "ubicacion", ubicacion);
-        ERROR.log(Level.SEVERE, linea); // No registra mensajes, cuerpos, credenciales ni stack traces con PII.
+        CanalErrores.LOG.log(Level.SEVERE, linea); // No registra mensajes, cuerpos, credenciales ni stack traces con PII.
     }
 
     public static void auditarHttp(HttpServletRequest request, String ruta, int estado) {
@@ -87,15 +108,29 @@ public final class AuditoriaSeguridad {
         else if (ruta.startsWith("/api/reservas") || ruta.startsWith("/api/carrito")) accion = "RESERVA_MUTADA";
         else if (ruta.matches("/api/canales-externos/otas/[^/]+/reservas(?:/[^/]+)?")) accion = "WEBHOOK_OTA_PROCESADO";
         else {
-            HttpSession s = request.getSession(false);
-            accion = s != null && "ADMIN".equals(s.getAttribute("usuarioRol"))
+            CredencialActual credencial = CredencialActual.de(request);
+            accion = credencial != null && credencial.admin()
                     ? "OPERACION_ADMINISTRATIVA" : "OPERACION_MUTABLE";
         }
         registrarUnaVez(request, accion, estado < 400 ? "EXITO" : "RECHAZADO", ruta, "HTTP_" + estado);
     }
 
-    public static String respuesta(String codigo, String mensaje, String correlationId) {
-        return json("codigo", codigo, "mensaje", mensaje, "correlationId", correlationId);
+    public static String respuestaProblema(int estado, String codigo, String mensaje,
+                                           String instancia, String correlationId) {
+        boolean interno = estado >= 500;
+        String codigoSeguro = interno || codigo == null || !codigo.matches("[A-Z][A-Z0-9_]{0,63}")
+                ? (interno ? "ERROR_INTERNO" : "HTTP_" + estado) : codigo;
+        String detalle = interno ? "An internal error occurred. Please try again later." : mensaje;
+        String ruta = instancia == null || instancia.isBlank() ? "/" : instancia;
+        return "{\"type\":\"urn:stayhub:problem:" + escape(codigoSeguro.toLowerCase(Locale.ROOT).replace('_', '-'))
+                + "\",\"title\":\"" + escape(sanitizar(RespuestaSeguraFilter.titulo(estado)))
+                + "\",\"status\":" + estado
+                + ",\"detail\":\"" + escape(sanitizar(detalle))
+                + "\",\"instance\":\"" + escape(sanitizar(ruta))
+                + "\",\"codigo\":\"" + escape(codigoSeguro)
+                + "\",\"mensaje\":\"" + escape(sanitizar(detalle))
+                + "\",\"correlationId\":\"" + escape(sanitizar(correlationId))
+                + "\",\"timestamp\":\"" + Instant.now() + "\"}";
     }
 
     private static String huella(String valor) {

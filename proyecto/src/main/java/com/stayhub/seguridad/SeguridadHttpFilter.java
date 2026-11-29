@@ -3,6 +3,7 @@ package com.stayhub.seguridad;
 import jakarta.servlet.*;
 import jakarta.servlet.http.*;
 import jakarta.servlet.annotation.WebFilter;
+import jakarta.inject.Inject;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -10,9 +11,13 @@ import java.security.MessageDigest;
 import java.security.cert.X509Certificate;
 import java.util.*;
 
-@WebFilter(urlPatterns = "/*")
+@WebFilter(filterName = "SeguridadHttpFilter", urlPatterns = "/*")
 public class SeguridadHttpFilter implements Filter {
-    private final LimitadorSolicitudes limitador = new LimitadorSolicitudes();
+    @Inject
+    private LimitadorSolicitudes limitador = new LimitadorSolicitudes();
+    @Inject
+    private com.stayhub.infraestructura.cache.CuotasLecturasPublicas cuotasPublicas =
+            new com.stayhub.infraestructura.cache.CuotasLecturasPublicas();
     private final java.util.concurrent.Semaphore concurrentes = new java.util.concurrent.Semaphore(32);
     public static boolean httpLocalHabilitado() { return "true".equals(config("stayhub.seguridad.http-local")); }
     static String config(String clave) {
@@ -58,7 +63,10 @@ public class SeguridadHttpFilter implements Filter {
             }
             if (soap) autenticarPms(request);
             boolean mutacion = Set.of("POST", "PUT", "PATCH", "DELETE").contains(request.getMethod());
-            if (api && mutacion && !esWebhookOta(ruta)) {
+            // CSRF solo aplica cuando la credencial viaja en una cookie que el navegador manda solo.
+            // Se omite únicamente si el pedido se autenticó con un "Authorization: Bearer" VÁLIDO y sin
+            // la cookie: un header inválido o de otro esquema no desactiva la protección.
+            if (api && mutacion && !esWebhookOta(ruta) && !TokenJwt.autenticadoConBearer(request)) {
                 validarOrigen(request);
                 if (!Csrf.valido(request.getSession(false), request.getHeader("X-CSRF-Token")))
                     throw new SeguridadException(403, "Token CSRF ausente o inválido");
@@ -84,31 +92,38 @@ public class SeguridadHttpFilter implements Filter {
             AuditoriaSeguridad.registrar(request, "SOLICITUD_RECHAZADA", "RECHAZADO", ruta,
                     "HTTP_" + ex.getEstado());
             if (!response.isCommitted()) {
-                response.setStatus(ex.getEstado()); response.setContentType("application/json;charset=UTF-8");
+                response.setStatus(ex.getEstado()); response.setContentType("application/problem+json;charset=UTF-8");
                 if (ex.getEstado() == 429) response.setHeader("Retry-After", "900");
-                response.getWriter().write(AuditoriaSeguridad.respuesta("SOLICITUD_RECHAZADA",
-                        ex.getMessage(), AuditoriaSeguridad.correlationId(request)));
+                response.getWriter().write(AuditoriaSeguridad.respuestaProblema(ex.getEstado(), "SOLICITUD_RECHAZADA",
+                        ex.getMessage(), ruta, AuditoriaSeguridad.correlationId(request)));
             }
         } catch (RuntimeException ex) {
             AuditoriaSeguridad.error(request, ex);
             if (response.isCommitted()) throw ex;
-            response.setStatus(500); response.setContentType("application/json;charset=UTF-8");
-            response.getWriter().write(AuditoriaSeguridad.respuesta("ERROR_INTERNO",
-                    "An unexpected error occurred.", AuditoriaSeguridad.correlationId(request)));
+            response.setStatus(500); response.setContentType("application/problem+json;charset=UTF-8");
+            response.getWriter().write(AuditoriaSeguridad.respuestaProblema(500, "ERROR_INTERNO",
+                    "An unexpected error occurred.", ruta, AuditoriaSeguridad.correlationId(request)));
         } finally {
             if (adquirido) concurrentes.release();
         }
     }
     private void cuotas(HttpServletRequest request, String ruta) {
         long ahora = System.currentTimeMillis(); String ip = request.getRemoteAddr();
+        boolean lecturaPublica = "GET".equals(request.getMethod())
+                && (ruta.equals("/api/hoteles") || ruta.equals("/api/inventario-tarifas/disponibilidad")
+                || ruta.equals("/api/inventario-tarifas/tarifas"));
+        if (lecturaPublica) {
+            if (!cuotasPublicas.permitir(ip, 6000, ahora)) throw new SeguridadException(429, "Demasiadas solicitudes");
+            return;
+        }
         if (!limitador.permitir("global:" + ip, 180, ahora)) throw new SeguridadException(429, "Demasiadas solicitudes");
         String grupo = ruta.contains("login") ? "login" : ruta.equals("/api/usuarios") ? "registro" :
                 ruta.contains("notificaciones") || ruta.contains("overbooking") ? "notificaciones" :
                 ruta.contains("sincronizaciones") ? "sincronizacion" : "operacion";
         int limite = switch (grupo) { case "login" -> 60; case "registro" -> 5; case "notificaciones", "sincronizacion" -> 10; default -> 60; };
         if (!limitador.permitir(grupo + ":ip:" + ip, limite, ahora)) throw new SeguridadException(429, "Demasiadas solicitudes");
-        HttpSession sesion = request.getSession(false);
-        Object id = sesion == null ? null : sesion.getAttribute("usuarioId");
+        CredencialActual credencial = CredencialActual.de(request);
+        Object id = credencial == null ? null : credencial.usuarioId();
         if (id != null && !limitador.permitir(grupo + ":usuario:" + id, limite, ahora)) throw new SeguridadException(429, "Demasiadas solicitudes");
     }
     private static void validarOrigen(HttpServletRequest req) {

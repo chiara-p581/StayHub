@@ -1,41 +1,669 @@
-name: Security supply chain
+name: StayHub CI
 
 on:
   push:
     branches: [development, main]
+    tags: ["v*-testing", "v*-final"]
   pull_request:
     branches: [development, main]
+  workflow_dispatch:
   schedule:
     - cron: "23 5 * * 1"
 
 permissions:
   contents: read
 
+concurrency:
+  group: stayhub-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  JAVA_VERSION: "17"
+
 jobs:
-  build-and-sbom:
+  api-contracts:
+    name: Contratos REST y colecciones Postman
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: Generar y verificar OpenAPI y colecciones
+        run: npm --prefix contracts run verify
+      - name: Publicar contrato OpenAPI
+        uses: actions/upload-artifact@v7
+        with:
+          name: api-contracts
+          path: contracts/openapi/stayhub-openapi.json
+          if-no-files-found: error
+          retention-days: 14
+
+  backend:
+    name: Backend Java
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
+      SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # SonarCloud necesita el historial para atribuir código nuevo
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+      - name: Compilar, ejecutar pruebas, verificar cobertura (JaCoCo), mutation score (PIT) y generar WAR/SBOM
+        run: mvn --file proyecto/pom.xml --batch-mode --no-transfer-progress clean verify
+      - name: Resumen de cobertura de la capa de negocio
+        if: always()
+        run: |
+          csv=proyecto/target/site/jacoco/jacoco.csv
+          test -f "$csv" || { echo "Sin reporte JaCoCo" >> "$GITHUB_STEP_SUMMARY"; exit 0; }
+          python3 - "$csv" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import csv, re, sys
+          rows = [r for r in csv.DictReader(open(sys.argv[1]))
+                  if re.match(r'com\.stayhub\.[^.]+\.(service|model)(\.|$)', r['PACKAGE'])
+                  or r['PACKAGE'] == 'com.stayhub.reservas.carrito']
+          def pct(c, m): return 100 * c / (c + m) if c + m else 100
+          lc = sum(int(r['LINE_COVERED']) for r in rows); lm = sum(int(r['LINE_MISSED']) for r in rows)
+          bc = sum(int(r['BRANCH_COVERED']) for r in rows); bm = sum(int(r['BRANCH_MISSED']) for r in rows)
+          print('### Cobertura JaCoCo, capa de negocio (service, model, carrito)')
+          print('| Métrica | Cobertura | Umbral |')
+          print('|---|---|---|')
+          print(f'| Líneas | {pct(lc, lm):.1f}% ({lc}/{lc + lm}) | 80% |')
+          print(f'| Ramas | {pct(bc, bm):.1f}% ({bc}/{bc + bm}) | 70% |')
+          PY
+      - name: Resumen de mutation testing (PIT)
+        if: always()
+        run: |
+          xml=proyecto/target/pit-reports/mutations.xml
+          test -f "$xml" || { echo "Sin reporte PIT" >> "$GITHUB_STEP_SUMMARY"; exit 0; }
+          python3 - "$xml" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          ms = list(ET.parse(sys.argv[1]).getroot())
+          killed = sum(1 for m in ms if m.get('status') in ('KILLED', 'TIMED_OUT'))
+          print('### Mutation score PIT, capa de negocio (service, model, carrito)')
+          print('| Mutantes | Muertos | Sobrevivientes | Mutation score | Umbral |')
+          print('|---|---|---|---|---|')
+          print(f'| {len(ms)} | {killed} | {len(ms) - killed} | {100 * killed / len(ms):.1f}% | 60% |')
+          PY
+      - name: Aviso si SonarCloud no está configurado
+        if: env.SONAR_TOKEN == '' || env.SONAR_ORGANIZATION == '' || env.SONAR_PROJECT_KEY == ''
+        run: |
+          echo "::warning title=SonarCloud sin configurar::Faltan el secreto SONAR_TOKEN o las variables SONAR_ORGANIZATION y SONAR_PROJECT_KEY. Se omite el análisis estático y el Quality Gate."
+          echo "### SonarCloud: análisis omitido (falta configuración)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Análisis estático y Quality Gate (SonarCloud)
+        if: env.SONAR_TOKEN != '' && env.SONAR_ORGANIZATION != '' && env.SONAR_PROJECT_KEY != ''
+        run: |
+          # Un tag no tiene nombre de rama: se analiza como main, que es donde apunta v1.0-testing
+          rama=()
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then rama=(-Dsonar.branch.name=main); fi
+          mvn --file proyecto/pom.xml --batch-mode --no-transfer-progress \
+            org.sonarsource.scanner.maven:sonar-maven-plugin:5.1.0.4751:sonar \
+            -Dsonar.organization="$SONAR_ORGANIZATION" \
+            -Dsonar.projectKey="$SONAR_PROJECT_KEY" \
+            -Dsonar.qualitygate.wait=true \
+            -Dsonar.qualitygate.timeout=300 \
+            "${rama[@]}"
+      - name: Guardar estado del Quality Gate
+        if: always() && env.SONAR_TOKEN != '' && env.SONAR_ORGANIZATION != '' && env.SONAR_PROJECT_KEY != ''
+        run: |
+          mkdir -p proyecto/target/sonar-evidence
+          report=proyecto/target/sonar/report-task.txt
+          test -f "$report" || { echo "Sin report-task.txt: el análisis no llegó a publicarse" >> "$GITHUB_STEP_SUMMARY"; exit 0; }
+          cp "$report" proyecto/target/sonar-evidence/report-task.txt
+          ce_url=$(grep '^ceTaskUrl=' "$report" | cut -d= -f2-)
+          dash=$(grep '^dashboardUrl=' "$report" | cut -d= -f2-)
+          analysis=$(curl -sS -u "$SONAR_TOKEN:" "$ce_url" | jq -r '.task.analysisId // empty')
+          test -n "$analysis" || { echo "Sin analysisId" >> "$GITHUB_STEP_SUMMARY"; exit 0; }
+          curl -sS -u "$SONAR_TOKEN:" "https://sonarcloud.io/api/qualitygates/project_status?analysisId=$analysis" \
+            | tee proyecto/target/sonar-evidence/quality-gate.json > /dev/null
+          {
+            echo "### Quality Gate de SonarCloud"
+            echo "Estado: **$(jq -r '.projectStatus.status' proyecto/target/sonar-evidence/quality-gate.json)**, [ver dashboard]($dash)"
+            echo
+            echo "| Condición | Estado | Valor | Umbral |"
+            echo "|---|---|---|---|"
+            jq -r '.projectStatus.conditions[] | "| \(.metricKey) | \(.status) | \(.actualValue // "-") | \(.errorThreshold) |"' proyecto/target/sonar-evidence/quality-gate.json
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Publicar evidencias del backend
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: backend-evidence
+          path: |
+            proyecto/target/surefire-reports/
+            proyecto/target/site/jacoco/
+            proyecto/target/jacoco.exec
+            proyecto/target/pit-reports/
+            proyecto/target/sonar-evidence/
+            proyecto/target/StayHub.war
+            proyecto/target/bom.json
+            proyecto/target/bom.xml
+          if-no-files-found: warn
+          retention-days: 14
+
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
     defaults:
       run:
-        working-directory: proyecto
+        working-directory: proyecto/ui-security
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: proyecto/ui-security/package-lock.json
+      - name: Instalar dependencias reproducibles
+        run: npm ci
+      - name: Auditar dependencias npm
+        run: npm audit --audit-level=moderate
+      - name: Ejecutar pruebas del frontend
+        run: |
+          mkdir -p evidence
+          npm test 2>&1 | tee evidence/frontend-tests.log
+      - name: Construir estilos y validar el resultado
+        run: |
+          npm run build 2>&1 | tee evidence/frontend-build.log
+          test -s ../src/main/webapp/assets/css/tailwind.css
+      - name: Publicar evidencias del frontend
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: frontend-evidence
+          path: proyecto/ui-security/evidence/
+          if-no-files-found: warn
+          retention-days: 14
+
+  ui-accesibilidad:
+    name: Responsive y accesibilidad (WCAG 2.2 AA)
+    # Playwright 1.56.1 no admite el Ubuntu 26.04 que empezó a recibir ubuntu-latest.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ui-accesibilidad
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui-accesibilidad/package-lock.json
+      - name: Instalar dependencias reproducibles
+        run: npm ci
+      - name: Instalar Chromium de Playwright
+        run: npx playwright install --with-deps chromium
+      - name: Pruebas de 360, 768 y 1280 px (axe, WCAG 2.2 AA), teclado y contraste de campos, en tema claro y oscuro
+        run: npm test
+      - name: Lighthouse de accesibilidad (móvil y escritorio, tema claro y oscuro, umbral 90)
+        run: node lighthouse.mjs
+      - name: Resumen de resultados
+        if: always()
+        run: |
+          {
+            echo "### Responsive y axe (WCAG 2.2 AA)"
+            python3 - <<'PY'
+          import glob, json
+          archivos = sorted(glob.glob("reports/axe/*.json"))
+          peso = {"critical": 0, "serious": 0, "moderate": 0, "minor": 0}
+          for a in archivos:
+              for v in json.load(open(a, encoding="utf8"))["violaciones"]:
+                  peso[v["impacto"]] = peso.get(v["impacto"], 0) + 1
+          print(f"Se analizaron {len(archivos)} combinaciones pantalla x ancho (360, 768 y 1280 px) x tema (claro y oscuro).")
+          print()
+          print("| Impacto | Violaciones |")
+          print("|---|---|")
+          for k, v in peso.items():
+              print(f"| {k} | {v} |")
+          print()
+          print("### Navegación por teclado")
+          kb = [json.load(open(a, encoding="utf8")) for a in sorted(glob.glob("reports/teclado/*.json"))]
+          print(f"{len(kb)} recorridos con Tab: {sum(k['controlesRecorridos'] for k in kb)} controles enfocados, "
+                f"{sum(len(k['sinIndicador']) for k in kb)} sin indicador de foco, "
+                f"{sum(len(k['tapados']) for k in kb)} tapados por el encabezado, "
+                f"{sum(1 for k in kb if k['trampa'])} trampas de teclado.")
+          print()
+          print("### Contraste de campos de formulario (WCAG 1.4.11, mínimo 3:1)")
+          cc = [json.load(open(a, encoding="utf8")) for a in sorted(glob.glob("reports/contraste-controles/*.json"))]
+          medidos = [m["contraste"] for c in cc for m in c["medidos"]]
+          print(f"{len(cc)} pantallas x tema: {len(medidos)} campos medidos, contraste mínimo {min(medidos):.2f}:1, "
+                f"{sum(len(c['incumplen']) for c in cc)} por debajo del umbral.")
+          PY
+            echo
+            cat reports/lighthouse/resumen.md 2>/dev/null || echo "Sin resumen de Lighthouse"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Publicar evidencias de accesibilidad
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-accesibilidad-evidence
+          path: |
+            ui-accesibilidad/reports/playwright/
+            ui-accesibilidad/reports/axe/
+            ui-accesibilidad/reports/teclado/
+            ui-accesibilidad/reports/contraste-controles/
+            ui-accesibilidad/reports/capturas/
+            ui-accesibilidad/reports/lighthouse/
+            ui-accesibilidad/reports/ui-junit.xml
+          if-no-files-found: warn
+          retention-days: 14
+
+  pms-mock:
+    name: Mock SOAP del PMS
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: ${{ env.JAVA_VERSION }}
           cache: maven
-      - name: Compile, test and generate CycloneDX SBOM
-        run: mvn --batch-mode --no-transfer-progress verify
-      - name: OWASP dependency audit
-        run: mvn --batch-mode --no-transfer-progress -DossindexAnalyzerEnabled=false org.owasp:dependency-check-maven:check
-      - name: Upload SBOM and audit reports
-        if: always()
-        uses: actions/upload-artifact@v6
+      - name: Compilar y empaquetar el simulador
+        run: mvn --file pms-legado-mock/pom.xml --batch-mode --no-transfer-progress clean verify
+      - name: Publicar simulador compilado
+        uses: actions/upload-artifact@v7
         with:
-          name: security-reports
-          path: |
-            proyecto/target/bom.json
-            proyecto/target/bom.xml
-            proyecto/target/dependency-check-report.*
+          name: pms-mock
+          path: pms-legado-mock/target/pms-legado-mock-*.jar
+          if-no-files-found: error
+          retention-days: 14
+
+  supply-chain:
+    name: Dependencias y SBOM
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+      - name: Auditar dependencias con OSV
+        run: |
+          mkdir -p ci-evidence
+          docker run --rm --volume "$PWD:/src" ghcr.io/google/osv-scanner:v2.7.0 \
+            scan source --recursive --format=json \
+            --output-file=/src/ci-evidence/osv-results.json /src
+      - name: Publicar informes de seguridad
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: security-evidence
+          path: ci-evidence/osv-results.json
           if-no-files-found: warn
           retention-days: 14
+
+  secrets-scan:
+    name: Escaneo de secretos (historial completo)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Escanear todos los commits de todas las ramas con gitleaks
+        run: |
+          mkdir -p ci-evidence
+          docker run --rm --volume "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 \
+            git /repo --config /repo/.gitleaks.toml --log-opts="--all" --redact --verbose \
+            --report-format json --report-path /repo/ci-evidence/gitleaks-report.json
+      - name: Escanear también el árbol de trabajo actual
+        run: |
+          docker run --rm --volume "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 \
+            dir /repo --config /repo/.gitleaks.toml --redact --verbose \
+            --report-format json --report-path /repo/ci-evidence/gitleaks-tree-report.json
+      - name: Publicar reporte de secretos
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: secrets-evidence
+          path: |
+            ci-evidence/gitleaks-report.json
+            ci-evidence/gitleaks-tree-report.json
+          if-no-files-found: warn
+          retention-days: 14
+
+  zap-authenticated:
+    name: OWASP ZAP autenticado
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - name: Validar Docker Compose
+        run: docker compose config --quiet
+      - name: Construir y levantar el entorno aislado
+        run: docker compose up --detach --build --wait --wait-timeout 600
+      - name: Cargar datos demostrativos
+        run: docker compose exec -T app /opt/jboss/load-demo.sh
+      - name: Escanear como huésped y administrador con MFA
+        run: bash security/zap/run-authenticated-scan.sh
+      - name: Resumir hallazgos
+        if: always()
+        run: cat ci-evidence/zap/summary.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+      - name: Diagnóstico del entorno
+        if: failure()
+        run: docker compose logs --no-color app postgres > ci-evidence/zap/compose.log || true
+      - name: Publicar evidencia de OWASP ZAP
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: zap-authenticated-evidence
+          path: ci-evidence/zap/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Apagar el entorno
+        if: always()
+        run: docker compose down --volumes --remove-orphans
+
+  integration-smoke:
+    name: Integración Docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Validar Docker Compose
+        run: docker compose config --quiet
+      - name: Construir y levantar StayHub
+        run: docker compose up --detach --build --wait --wait-timeout 600
+      - name: Cargar datos y probar REST, SOAP y mocks
+        run: |
+          set -euo pipefail
+          mkdir -p ci-evidence
+          docker compose exec -T app /opt/jboss/load-demo.sh | tee ci-evidence/demo-load.log
+          mfa_secret="$(docker compose exec -T app cat /opt/jboss/local-security/demo-mfa-secret | tr -d '\r\n')"
+          test -n "$mfa_secret"
+          echo "::add-mask::$mfa_secret"
+          echo "STAYHUB_ADMIN_MFA_SECRET=$mfa_secret" >> "$GITHUB_ENV"
+          curl --fail --silent --show-error http://localhost:9080/health | tee ci-evidence/ota-health.txt
+          curl --fail --silent --show-error http://localhost:9091/PmsLegacyService?wsdl > ci-evidence/pms-mock.wsdl
+          catalogo_listo=false
+          for intento in {1..12}; do
+            curl --insecure --fail --silent --show-error \
+              https://localhost:8443/StayHub/api/hoteles > ci-evidence/hoteles.json
+            if jq -e 'type == "array" and length > 0' ci-evidence/hoteles.json >/dev/null; then
+              catalogo_listo=true
+              break
+            fi
+            echo "El catálogo todavía no está visible (intento $intento/12); reintentando..."
+            sleep 5
+          done
+          if [[ "$catalogo_listo" != true ]]; then
+            echo 'La carga demo respondió correctamente, pero el catálogo REST siguió vacío:' >&2
+            jq . ci-evidence/hoteles.json >&2 || cat ci-evidence/hoteles.json >&2
+            exit 1
+          fi
+          demo_hotel_id="$(jq -er '.[0].id' ci-evidence/hoteles.json)"
+          node contracts/verify-wsdl.mjs ci-evidence/pms-mock.wsdl sincronizarInventario
+          pms_p12="$(mktemp)"
+          pms_crt="$(mktemp)"
+          pms_key="$(mktemp)"
+          cookies="$(mktemp)"
+          trap 'rm -f "$pms_p12" "$pms_crt" "$pms_key" "$cookies"' EXIT
+          docker compose cp app:/opt/jboss/local-security/stayhub-pms-client.p12 "$pms_p12"
+          openssl pkcs12 -in "$pms_p12" -passin pass:stayhub-pms-local \
+            -clcerts -nokeys -out "$pms_crt"
+          openssl pkcs12 -in "$pms_p12" -passin pass:stayhub-pms-local \
+            -nocerts -nodes -out "$pms_key"
+          curl --insecure --fail --silent --show-error \
+            --cert "$pms_crt" --key "$pms_key" \
+            'https://localhost:8443/StayHub/soap/integracion-pms?wsdl' > ci-evidence/stayhub.wsdl
+          node contracts/verify-wsdl.mjs ci-evidence/stayhub.wsdl
+          without_cert_status="$(curl --insecure --silent --output ci-evidence/soap-sin-certificado.json \
+            --write-out '%{http_code}' 'https://localhost:8443/StayHub/soap/integracion-pms?wsdl')"
+          test "$without_cert_status" = "401"
+          unauthorized_status="$(curl --insecure --silent --output ci-evidence/soap-hotel-no-autorizado.xml \
+            --write-out '%{http_code}' --cert "$pms_crt" --key "$pms_key" \
+            --header 'Content-Type: text/xml; charset=utf-8' \
+            --data '<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:int="http://soap.stayhub.com/integracion-pms"><soapenv:Body><int:consultarDisponibilidad><hotelId>999</hotelId><desde>2026-11-09</desde><hasta>2026-11-12</hasta></int:consultarDisponibilidad></soapenv:Body></soapenv:Envelope>' \
+            https://localhost:8443/StayHub/soap/integracion-pms)"
+          test "$unauthorized_status" = "500"
+          grep -q 'NO_AUTORIZADO' ci-evidence/soap-hotel-no-autorizado.xml
+
+          csrf="$(curl --insecure --silent --show-error --cookie "$cookies" --cookie-jar "$cookies" \
+            https://localhost:8443/StayHub/api/seguridad/csrf | jq -r .token)"
+          if ! curl --insecure --fail-with-body --silent --show-error \
+            --output ci-evidence/login-huesped.json \
+            --cookie "$cookies" --cookie-jar "$cookies" \
+            --header 'Origin: https://localhost:8443' \
+            --header "X-CSRF-Token: $csrf" \
+            --header 'Content-Type: application/json' \
+            --data '{"email":"huesped@stayhub.local","password":"StayHubDemo2026!"}' \
+            https://localhost:8443/StayHub/api/usuarios/login; then
+            cat ci-evidence/login-huesped.json >&2
+            exit 1
+          fi
+          jq -e '.rol == "HUESPED"' ci-evidence/login-huesped.json >/dev/null
+          csrf="$(curl --insecure --silent --show-error --cookie "$cookies" --cookie-jar "$cookies" \
+            https://localhost:8443/StayHub/api/seguridad/csrf | jq -r .token)"
+          desde="$(date -I -d '+7 days')"
+          hasta="$(date -I -d '+9 days')"
+          if ! curl --insecure --fail-with-body --silent --show-error \
+            --output ci-evidence/reserva-pms.json \
+            --cookie "$cookies" --cookie-jar "$cookies" \
+            --header 'Origin: https://localhost:8443' \
+            --header "X-CSRF-Token: $csrf" \
+            --header "Idempotency-Key: ci-reserva-pms-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --header 'Content-Type: application/json' \
+            --data "{\"hotelId\":$demo_hotel_id,\"tipoHabitacion\":\"STANDARD\",\"cantidadHabitaciones\":1,\"checkIn\":\"$desde\",\"checkOut\":\"$hasta\",\"huespedNombre\":\"PMS\",\"huespedApellido\":\"CI\",\"huespedEmail\":\"huesped@stayhub.local\",\"huespedTelefono\":\"+5491100000000\",\"precioTotal\":1,\"moneda\":\"ARS\"}" \
+            https://localhost:8443/StayHub/api/reservas; then
+            cat ci-evidence/reserva-pms.json >&2
+            exit 1
+          fi
+          echo "SOAP_RESERVA_ID=$(jq -er .id ci-evidence/reserva-pms.json)" >> "$GITHUB_ENV"
+          echo "SOAP_HOTEL_ID=$demo_hotel_id" >> "$GITHUB_ENV"
+          echo "SOAP_DESDE=$desde" >> "$GITHUB_ENV"
+          echo "SOAP_HASTA=$hasta" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: Ejecutar todas las colecciones REST con Newman
+        run: |
+          set -euo pipefail
+          mkdir -p ci-evidence/postman
+          for collection in postman/*.postman_collection.json; do
+            case "$collection" in
+              *IntegracionPmsSOAP*) continue ;;
+            esac
+            report="ci-evidence/postman/$(basename "$collection" .postman_collection.json).xml"
+            npx --yes newman@6.2.1 run "$collection" \
+              --insecure \
+              --folder "CI - Contrato mínimo" \
+              --env-var baseUrl=https://localhost:8443/StayHub/api \
+              --reporters cli,junit --reporter-junit-export "$report"
+          done
+      - name: Ejecutar colección de Canales Externos con Newman
+        run: |
+          mfa_code="$(docker compose exec -T app java -cp /opt/jboss/ci-tools MfaTotpCode "$STAYHUB_ADMIN_MFA_SECRET" | tr -d '\r\n')"
+          npx --yes newman@6.2.1 run postman/StayHub-ServicioDeCanalesExternos.postman_collection.json \
+            --insecure \
+            --folder "Autenticación demo" \
+            --folder "Disponibilidad" \
+            --folder "Sincronizaciones" \
+            --folder "Catálogo multicanal" \
+            --env-var mfaCode="$mfa_code" \
+            --reporters cli,junit --reporter-junit-export ci-evidence/newman-canales.xml
+      - name: Ejecutar contrato SOAP desplegado con certificado PMS
+        run: |
+          set -euo pipefail
+          # Las colecciones REST anteriores comparten la IP del runner y ya
+          # consumieron parte del cupo. Se reinicia sólo el estado técnico del
+          # limitador en esta base efímera para que el contrato SOAP se pruebe
+          # de forma aislada, sin relajar los límites de producción.
+          docker compose exec -T postgres psql -U stayhub -d stayhub \
+            -v ON_ERROR_STOP=1 -c 'TRUNCATE TABLE limite_solicitud;'
+          pms_p12="$(mktemp)"
+          pms_crt="$(mktemp)"
+          pms_key="$(mktemp)"
+          trap 'rm -f "$pms_p12" "$pms_crt" "$pms_key"' EXIT
+          docker compose cp app:/opt/jboss/local-security/stayhub-pms-client.p12 "$pms_p12"
+          openssl pkcs12 -in "$pms_p12" -passin pass:stayhub-pms-local \
+            -clcerts -nokeys -out "$pms_crt"
+          openssl pkcs12 -in "$pms_p12" -passin pass:stayhub-pms-local \
+            -nocerts -nodes -out "$pms_key"
+          npx --yes newman@6.2.1 run postman/StayHub-IntegracionPmsSOAP.postman_collection.json \
+            --insecure \
+            --ssl-client-cert "$pms_crt" \
+            --ssl-client-key "$pms_key" \
+            --env-var baseUrl=https://localhost:8443/StayHub \
+            --env-var reservaId="$SOAP_RESERVA_ID" \
+            --env-var hotelId="$SOAP_HOTEL_ID" \
+            --env-var fecha="$SOAP_DESDE" \
+            --env-var desde="$SOAP_DESDE" \
+            --env-var hasta="$SOAP_HASTA" \
+            --reporters cli,junit --reporter-junit-export ci-evidence/newman-soap.xml
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - name: Instalar Playwright E2E
+        working-directory: e2e
+        run: npm ci
+      - name: Ejecutar recorridos E2E aislando los límites de seguridad
+        working-directory: e2e
+        env:
+          CI: "true"
+          STAYHUB_BASE_URL: https://localhost:8443/StayHub
+          STAYHUB_DOCKER_VERIFY: "true"
+        run: |
+          set -euo pipefail
+          esperar_app() {
+            for intento in $(seq 1 60); do
+              if curl --insecure --fail --silent --output /dev/null \
+                  https://localhost:8443/StayHub/index.html; then
+                return 0
+              fi
+              sleep 2
+            done
+            echo "StayHub no volvió a estar disponible" >&2
+            return 1
+          }
+
+          reiniciar_estado_pruebas() {
+            docker compose --project-directory .. exec -T postgres \
+              psql -U stayhub -d stayhub -v ON_ERROR_STOP=1 \
+              -c 'TRUNCATE TABLE limite_solicitud;'
+            docker compose --project-directory .. restart app
+            esperar_app
+          }
+
+          # Cada suite comparte la IP del runner. El contador vive en
+          # PostgreSQL, por lo que se limpia únicamente la tabla técnica del
+          # limitador en esta base efímera antes de cada recorrido.
+          escenarios_criticos=(
+            'registro, login, carrito, reserva y pago persisten el resultado'
+            'cancelar una reserva devuelve el cupo al inventario'
+            'una reserva OTA firmada se procesa una sola vez y queda confirmada'
+            'la sincronización JMS llega a los mocks OTA y PMS'
+            'overbooking reubica, persiste el conflicto y publica la notificación'
+          )
+          for escenario in "${escenarios_criticos[@]}"; do
+            reiniciar_estado_pruebas
+            npx playwright test tests/stayhub-critical.spec.cjs --grep "$escenario"
+          done
+
+          reiniciar_estado_pruebas
+
+          # KAN-91: mata el broker (SIGKILL al contenedor app) en medio de pagos y
+          # mensajes encolados, lo vuelve a levantar y verifica la recuperación.
+          npx playwright test tests/resiliencia-broker.spec.cjs
+          reiniciar_estado_pruebas
+
+          npx playwright test tests/session-security.spec.cjs
+          reiniciar_estado_pruebas
+
+          # JWT por HTTP: firma/payload alterados, alg=none, otro emisor, CSRF y replay tras logout → 401/403.
+          npx playwright test tests/jwt-security.spec.cjs
+          reiniciar_estado_pruebas
+
+          escenarios_seguridad=(
+            'mass assignment: registrarse nunca concede ADMIN'
+            'BOLA/IDOR: un usuario no puede consultar el perfil de otro'
+            'BFLA: un huésped no puede ejecutar una operación ADMIN'
+            'inyección SQL en un identificador se rechaza como entrada inválida'
+            'XSS: toda escritura HTML dinámica pasa por el sanitizador local'
+            'fuerza bruta: el límite de login responde 429 con Retry-After'
+          )
+          for escenario in "${escenarios_seguridad[@]}"; do
+            reiniciar_estado_pruebas
+            npx playwright test tests/live-security-matrix.spec.cjs --grep "$escenario"
+          done
+      - name: Guardar logs de los contenedores
+        if: always()
+        run: |
+          mkdir -p ci-evidence
+          docker compose logs --no-color > ci-evidence/compose.log
+      - name: Publicar evidencias de integración
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: integration-evidence
+          path: ci-evidence/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Publicar evidencias E2E
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-evidence
+          path: |
+            e2e/playwright-report/
+            e2e/test-results/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Apagar el entorno
+        if: always()
+        run: docker compose down --volumes --remove-orphans
+
+  performance-load:
+    name: Carga k6 (50 usuarios, 5 minutos)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: Construir y levantar StayHub
+        run: docker compose up --detach --build --wait --wait-timeout 600
+      - name: Cargar catálogo e inventario demo
+        run: docker compose exec -T app /opt/jboss/load-demo.sh
+      - name: Ejecutar tres endpoints críticos con k6
+        run: |
+          mkdir -p performance/reports
+          # k6 se ejecuta con un usuario no-root dentro del contenedor. El
+          # directorio debe ser escribible para que handleSummary publique los
+          # JSON/Markdown que después se conservan como evidencia.
+          chmod 0777 performance/reports
+          docker run --rm --network host \
+            --volume "$PWD:/work" --workdir /work \
+            --env BASE_URL=https://localhost:8443/StayHub/api \
+            --env VUS=50 --env DURATION=5m \
+            grafana/k6:2.3.0 run performance/k6-critical-endpoints.js
+      - name: Incorporar el informe al resumen
+        if: always()
+        run: |
+          if [ -f performance/reports/k6-summary.md ]; then
+            cat performance/reports/k6-summary.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### Prueba de carga sin informe" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Guardar logs del entorno
+        if: always()
+        run: |
+          mkdir -p performance/reports
+          docker compose logs --no-color > performance/reports/compose.log
+      - name: Publicar informe de carga
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: load-test-evidence
+          path: performance/reports/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Apagar el entorno
+        if: always()
+        run: docker compose down --volumes --remove-orphans
