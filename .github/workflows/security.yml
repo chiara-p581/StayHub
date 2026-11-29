@@ -3,7 +3,7 @@ name: StayHub CI
 on:
   push:
     branches: [development, main]
-    tags: ["v*-testing", "v1.0-final"]
+    tags: ["v*-testing", "v*-final"]
   pull_request:
     branches: [development, main]
   workflow_dispatch:
@@ -190,7 +190,7 @@ jobs:
 
   ui-accesibilidad:
     name: Responsive y accesibilidad (WCAG 2.2 AA)
-    # La versión fijada de Playwright necesita las dependencias de Ubuntu 24.04.
+    # Playwright 1.56.1 no admite el Ubuntu 26.04 que empezó a recibir ubuntu-latest.
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:

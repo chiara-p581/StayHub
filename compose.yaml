@@ -18,6 +18,32 @@ services:
       retries: 20
     restart: unless-stopped
 
+  db-migrate:
+    profiles: ["tools"]
+    image: postgres:18.6-alpine3.24
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: stayhub
+      PGUSER: stayhub
+      PGPASSWORD: stayhub_local_2026
+    volumes:
+      - ./docker/postgres/migrations:/migrations:ro
+    command:
+      - sh
+      - -c
+      - |
+        set -eu
+        for migration in /migrations/*.sql; do
+          [ -f "$$migration" ] || continue
+          echo "Aplicando migración: $$migration"
+          psql --no-psqlrc --set=ON_ERROR_STOP=1 --file="$$migration"
+        done
+    restart: "no"
+
   pms-mock:
     build:
       context: .

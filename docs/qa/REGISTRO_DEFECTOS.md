@@ -1,8 +1,8 @@
 # Registro de defectos — KAN-71
 
-Fecha de corte: **10 de noviembre de 2026**
+Fecha de corte documental: **28 de noviembre de 2026**
 
-Ejecución de referencia: [StayHub CI #117](https://github.com/chiara-p581/StayHub/actions/runs/42846275834)
+Última corrida completa verde: [StayHub CI #159](https://github.com/chiara-p581/StayHub/actions/runs/46190513825), `development @ fda3d2960a21948e0850c39948380c6eac1c59b0`
 
 Responsable QA del corte: **Chiara Prevosti**
 
@@ -18,11 +18,13 @@ Responsable QA del corte: **Chiara Prevosti**
 
 | ID | Defecto o brecha | Sev. / prioridad | Reproducción y resultado actual | Resultado esperado | Evidencia / workaround | Estado |
 | --- | --- | --- | --- | --- | --- | --- |
-| [KAN-83](https://agostinabernard.atlassian.net/browse/KAN-83) | Falta una suite dedicada de repositorios/MDB contra PostgreSQL y Artemis reales. | Media / Media | La CI prueba la aplicación desplegada contra ambos servicios, pero no ofrece un harness aislado por repositorio y consumidor. | Poder ejecutar casos específicos de persistencia y mensajería con infraestructura real y datos controlados. | `Integración Docker` cubre el flujo completo mientras se implementa la suite dedicada. | Abierto |
-| [KAN-91](https://agostinabernard.atlassian.net/browse/KAN-91) | No está automatizada la caída y recuperación del broker durante un flujo activo. | Alta / Media | Detener/reiniciar Artemis a mitad de una publicación no forma parte de la CI actual. | Probar reentrega, recuperación y ausencia de pérdida tras reinicio. | DLQ, reintentos y reproceso ya existen por KAN-93; antes de una demo se valida salud del broker y DLQ vacía. | Abierto |
-| [KAN-92](https://agostinabernard.atlassian.net/browse/KAN-92) | La idempotencia no está demostrada para todos los consumidores JMS. | Alta / Media | Reenviar el mismo mensaje a cada consumidor no está cubierto por una matriz completa. | Un duplicado no debe repetir el efecto de negocio. | Idempotencia HTTP, protección de replay OTA e idempotencia de email reducen el riesgo; se monitorean `JMSCorrelationID` y claves de negocio. | Abierto |
+| [KAN-83](https://agostinabernard.atlassian.net/browse/KAN-83) | Pruebas de integración con PostgreSQL y Artemis reales. | Media / Media | La corrida #151 registró 19 pruebas de integración; Backend Java también aprobó en #159. | Casos de persistencia y mensajería con infraestructura real y datos controlados. | [CI #159](https://github.com/chiara-p581/StayHub/actions/runs/46190513825). Jira: **Finalizada** (28/11/2026). | Finalizada |
+| [KAN-91](https://agostinabernard.atlassian.net/browse/KAN-91) | Recuperación ante caída del broker JMS. | Alta / Media | El job Docker #159 completó integración REST/SOAP/mocks y E2E; los detalles previos de reinicio/reentrega se conservan en #151. | Probar recuperación y ausencia de pérdida tras reinicio. | [Integración Docker #159](https://github.com/chiara-p581/StayHub/actions/runs/46190513825). Jira: **Finalizada** (28/11/2026). | Finalizada |
+| [KAN-92](https://agostinabernard.atlassian.net/browse/KAN-92) | Idempotencia de todos los consumidores JMS. | Alta / Media | Backend Java e Integración Docker aprobaron en #159; los detalles de conteo están en #151. | Un duplicado no debe repetir el efecto de negocio. | [CI #159](https://github.com/chiara-p581/StayHub/actions/runs/46190513825). Jira: **Finalizada** (28/11/2026). | Finalizada |
 
-No hay defectos abiertos de severidad crítica. KAN-91 y KAN-92 son los riesgos técnicos más importantes porque una reentrega JMS puede ocurrir aunque el flujo nominal sea correcto.
+Al corte de este informe KAN-83, KAN-91 y KAN-92 están Finalizada en Jira. Se mantienen aquí para dejar su reproducción y evidencia histórica, no como defectos abiertos. No hay defectos abiertos de severidad crítica en la evidencia revisada.
+
+La corrida programada #155 (23/11/2026) falló sólo en Responsive y accesibilidad por incompatibilidad de Playwright 1.56.1 con Chromium para `ubuntu26.04-x64`. La configuración del runner se corrigió y quedó verificada en #159; este incidente de CI está resuelto.
 
 ## Defecto menor corregido en esta rama
 
