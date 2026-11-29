@@ -23,6 +23,7 @@ BASE_URL=https://localhost:8080/StayHub/api sh ./performance/run.sh
 La alternativa Docker para un entorno sin WildFly es:
 
 ```sh
+cp .env.example .env   # completar STAYHUB_DB_PASSWORD la primera vez
 sh ./start-local.sh
 ```
 
