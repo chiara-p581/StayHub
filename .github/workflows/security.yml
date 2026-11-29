@@ -92,15 +92,19 @@ jobs:
           print('|---|---|---|---|---|')
           print(f'| {len(ms)} | {killed} | {len(ms) - killed} | {100 * killed / len(ms):.1f}% | 60% |')
           PY
-      - name: Aviso si SonarCloud no está configurado
+      - name: Verificar la configuración de SonarCloud
         if: env.SONAR_TOKEN == '' || env.SONAR_ORGANIZATION == '' || env.SONAR_PROJECT_KEY == ''
         run: |
+          if [ "$GITHUB_REF" = "refs/tags/v1.0-final" ]; then
+            echo "::error title=SonarCloud sin configurar::El tag final requiere el secreto SONAR_TOKEN y las variables SONAR_ORGANIZATION y SONAR_PROJECT_KEY."
+            exit 1
+          fi
           echo "::warning title=SonarCloud sin configurar::Faltan el secreto SONAR_TOKEN o las variables SONAR_ORGANIZATION y SONAR_PROJECT_KEY. Se omite el análisis estático y el Quality Gate."
           echo "### SonarCloud: análisis omitido (falta configuración)" >> "$GITHUB_STEP_SUMMARY"
       - name: Análisis estático y Quality Gate (SonarCloud)
         if: env.SONAR_TOKEN != '' && env.SONAR_ORGANIZATION != '' && env.SONAR_PROJECT_KEY != ''
         run: |
-          # Un tag no tiene nombre de rama: se analiza como main, que es donde apunta v1.0-testing
+          # Los tags de entrega se analizan como main.
           rama=()
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then rama=(-Dsonar.branch.name=main); fi
           mvn --file proyecto/pom.xml --batch-mode --no-transfer-progress \
@@ -138,6 +142,7 @@ jobs:
           name: backend-evidence
           path: |
             proyecto/target/surefire-reports/
+            proyecto/target/failsafe-reports/
             proyecto/target/site/jacoco/
             proyecto/target/jacoco.exec
             proyecto/target/pit-reports/
@@ -332,7 +337,7 @@ jobs:
   zap-authenticated:
     name: OWASP ZAP autenticado
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
       - name: Validar Docker Compose
@@ -624,7 +629,7 @@ jobs:
   performance-load:
     name: Carga k6 (50 usuarios, 5 minutos)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
       - name: Construir y levantar StayHub
