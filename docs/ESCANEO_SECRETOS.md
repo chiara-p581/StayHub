@@ -9,17 +9,36 @@ Evidencia para la condición eliminatoria **G6** de los Criterios de Testing (Cl
 | Herramienta | gitleaks 8.30.1 (reglas por defecto + [.gitleaks.toml](../.gitleaks.toml)) |
 | Job de CI | `secrets-scan` en [.github/workflows/security.yml](../.github/workflows/security.yml) |
 | Alcance | Todos los commits de todas las ramas (`git --log-opts="--all"`, checkout con `fetch-depth: 0`) y el árbol de trabajo (`dir`) |
-| Disparadores | push a `development`/`main`, PR hacia esas ramas, tags `v*-testing`, manual y semanal |
+| Disparadores | push a `development`/`main`, PR hacia esas ramas, tags `v*-testing` y `v1.0-final`, manual y semanal |
 | Si hay hallazgos | gitleaks sale con código distinto de 0 y el pipeline falla |
 | Evidencia | Artefacto `secrets-evidence` (`gitleaks-report.json` y `gitleaks-tree-report.json`, 14 días). Los valores salen redactados (`--redact`) |
 
 ## Ejecución local
 
-Con el binario de gitleaks (https://github.com/gitleaks/gitleaks/releases):
+Para la defensa, usar un clon completo de StayHub, sin `--depth`, con el
+binario [Gitleaks 8.30.1](https://github.com/gitleaks/gitleaks/releases/tag/v8.30.1)
+ya instalado. Antes de la demo, actualizar las referencias y seleccionar la
+versión de entrega:
 
+```sh
+git fetch origin --prune --tags
+git switch --detach v1.0-final
+git rev-parse --is-shallow-repository
+git rev-parse --short HEAD
 ```
-gitleaks git --config .gitleaks.toml --log-opts="--all" --redact -v .
-gitleaks dir --config .gitleaks.toml --redact -v .
+
+El primer `rev-parse` debe mostrar `false`. En la demo, desde la raíz del clon,
+ejecutar el escaneo del historial de las referencias Git disponibles:
+
+```sh
+gitleaks git --config .gitleaks.toml --log-opts="--all" --redact --verbose .
+```
+
+El resultado esperado es `no leaks found` y código de salida 0. También se
+puede comprobar el árbol de trabajo del clon limpio, como hace CI:
+
+```sh
+gitleaks dir --config .gitleaks.toml --redact --verbose .
 ```
 
 ## Resultado de la revisión (2026-10-28)
@@ -85,8 +104,9 @@ Para producción: inyectarlos desde variables de entorno o un gestor de secretos
 - El primer run del job `secrets-scan` cortó ante el hallazgo 2, lo que confirmó que el control falla cuando debe.
 - Con las excepciones incluidas (commit `f928a91`), el job quedó en verde: 0 hallazgos en el historial y en el árbol. Los reportes están en el artefacto `secrets-evidence` del run.
 - Link al run en verde (PR #67): https://github.com/chiara-p581/StayHub/actions/runs/40797406636/job/123197119416?pr=67
+- Validación previa a la entrega (PR #108, commit de la rama `6fa2fdc`): el [job de Gitleaks](https://github.com/chiara-p581/StayHub/actions/runs/46174433794/job/141069829163?pr=108) pasó. El log del historial muestra **168 commits escaneados** y `no leaks found`. El chequeo del árbol y el paso de publicación del reporte también quedaron en verde.
 - Lista de runs del workflow: https://github.com/chiara-p581/StayHub/actions/workflows/security.yml
-- Antes de crear el tag `v1.0-testing`, confirmar que el run sobre `main` esté en verde (G3 y G6).
+- Al publicar `v1.0-final` desde el commit aprobado de `main`, verificar el job del tag y guardar el artefacto `secrets-evidence` para G6 antes de que venza. La evidencia del PR corresponde a una validación previa.
 
 ## Si aparece un secreto real
 - Revocarlo primero en el proveedor, después eliminarlo del historial con `git filter-repo` coordinando con el equipo, y recién ahí actualizar este documento.
